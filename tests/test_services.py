@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from atalaya.services import autoruns, describe, network, processes, strings, trust, virustotal
+from atalaya.services import autoruns, describe, gpu, network, ports, processes, strings, trust, virustotal
 from atalaya.services.findings import Flag, Severity
 
 
@@ -160,6 +160,20 @@ class Network(unittest.TestCase):
         self.assertIsNone(parse_ports("70000"))
 
 
+class TestPorts(unittest.TestCase):
+    def test_lookup(self):
+        self.assertEqual(ports.lookup(5355)[0], "LLMNR")
+        self.assertEqual(ports.lookup(1716, "tcp6")[0], "KDE Connect")
+        self.assertEqual(ports.lookup(4662, "tcp")[0], "eMule / aMule")
+        self.assertEqual(ports.lookup(4672, "udp")[0], "eMule / aMule")
+        self.assertEqual(ports.lookup(4672)[0], "eMule / aMule")
+        self.assertIsNone(ports.lookup(47123))
+
+    def test_hint(self):
+        self.assertTrue(ports.hint(22).startswith("Suele ser SSH"))
+        self.assertEqual(ports.hint(47123), "")
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -202,37 +216,62 @@ class Helper(unittest.TestCase):
 
 
 class Contrast(unittest.TestCase):
-    """Que un cambio de color no deje texto ilegible (WCAG 2.2 AA: 4,5:1)."""
+    """Que un cambio de color no deje texto ilegible (WCAG 2.2 AA: 4,5:1), en tema
+    oscuro y claro. Los fondos son los de Breeze Dark y Breeze (Base y AlternateBase)."""
 
-    @staticmethod
-    def ratio(a, b):
-        def lum(h):
-            c = [int(h[i:i + 2], 16) / 255 for i in (1, 3, 5)]
-            c = [x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
-            return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
-        hi, lo = sorted((lum(a), lum(b)), reverse=True)
-        return (hi + 0.05) / (lo + 0.05)
+    DARK_BASES = ("#141618", "#1d1f22", "#202326")
+    LIGHT_BASES = ("#ffffff", "#f7f7f7", "#eff0f1")
 
-    @staticmethod
-    def blend(fg, bg, alpha):
-        f = [int(fg[i:i + 2], 16) for i in (1, 3, 5)]
-        b = [int(bg[i:i + 2], 16) for i in (1, 3, 5)]
-        return "#" + "".join(f"{round(x * alpha + y * (1 - alpha)):02x}" for x, y in zip(f, b))
-
-    def test_tokens(self):
+    def sets(self):
         from atalaya.ui import theme as t
-        pairs = [(t.TEXT, t.SURFACE), (t.MUTED, t.SURFACE), (t.MUTED, t.SURFACE_ALT),
-                 (t.MUTED, t.BG), ("#ffffff", t.ACCENT_FILL), ("#ffffff", t.ACCENT_FILL_HOVER),
-                 (t.CODE_COMMENT, t.SURFACE)]
-        for fg, bg in pairs:
-            with self.subTest(fg=fg, bg=bg):
-                self.assertGreaterEqual(self.ratio(fg, bg), 4.5)
+        return ((t.SEVERITY_DARK, t.CODE_DARK, self.DARK_BASES, "#fcfcfc"),
+                (t.SEVERITY_LIGHT, t.CODE_LIGHT, self.LIGHT_BASES, "#232629"))
 
     def test_severity_on_tinted_rows(self):
         from atalaya.ui import theme as t
-        for sev, color in t.SEVERITY_COLOR.items():
-            for row in (t.SURFACE, "#22262e"):
-                tint = self.blend(color, row, (26 if sev == 1 else 40) / 255)
-                with self.subTest(sev=sev, row=row):
-                    self.assertGreaterEqual(self.ratio(color, tint), 4.5)
-                    self.assertGreaterEqual(self.ratio(t.TEXT, tint), 4.5)
+        for sev_colors, _code, bases, text in self.sets():
+            for sev, color in sev_colors.items():
+                for row in bases:
+                    tint = t.blend(color, row, (26 if sev == 1 else 40) / 255)
+                    with self.subTest(sev=sev, row=row):
+                        self.assertGreaterEqual(t.contrast(color, row), 4.5)
+                        self.assertGreaterEqual(t.contrast(color, tint), 4.5)
+                        self.assertGreaterEqual(t.contrast(text, tint), 4.5)
+
+    def test_code_colors(self):
+        from atalaya.ui import theme as t
+        for _sev, code, bases, _text in self.sets():
+            for name, color in code.items():
+                for bg in bases:
+                    with self.subTest(name=name, bg=bg):
+                        self.assertGreaterEqual(t.contrast(color, bg), 4.5)
+
+    def test_muted_text(self):
+        from atalaya.ui import theme as t
+        for _sev, _code, bases, text in self.sets():
+            for bg in bases:
+                with self.subTest(bg=bg):
+                    self.assertGreaterEqual(t.contrast(t.muted_for(text, bg), bg), 4.5)
+
+
+class Gpu(unittest.TestCase):
+    def test_fdinfo_amd(self):
+        text = "drm-driver:\tamdgpu\ndrm-client-id:\t56\ndrm-pdev:\t0000:05:00.0\n" \
+               "drm-resident-vram:\t109676 KiB\ndrm-memory-vram:\t109676 KiB\n"
+        self.assertEqual(gpu.parse_fdinfo(text), ("0000:05:00.0/56", 109676 * 1024))
+
+    def test_fdinfo_without_vram(self):
+        self.assertIsNone(gpu.parse_fdinfo("drm-driver:\tnvidia-drm\ndrm-client-id:\t3\n"))
+
+    def test_nvidia_pids(self):
+        text = """GPU 00000000:01:00.0
+    Processes
+        Process ID                        : 1490
+            Type                          : C+G
+            Used GPU Memory               : 14 MiB
+        Process ID                        : 2000
+            Type                          : G
+            Used GPU Memory               : Not available in WDDM driver model
+"""
+        self.assertEqual(gpu.parse_nvidia_pids(text), {1490: 14 * 1024 * 1024})
+

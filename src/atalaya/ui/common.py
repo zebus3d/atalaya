@@ -68,7 +68,7 @@ class ReadableBrowser(QTextBrowser):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.document().setDefaultStyleSheet(theme.DOC_CSS)
+        self.document().setDefaultStyleSheet(theme.doc_css())
         self.document().setDocumentMargin(10)
         self.setLineWrapMode(QTextEdit.FixedPixelWidth)
         self.setLineWrapColumnOrWidth(READABLE_WIDTH)

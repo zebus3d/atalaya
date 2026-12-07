@@ -9,7 +9,8 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtGui import QFont, QIcon
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton,
                                QScrollArea, QVBoxLayout, QWidget)
 
@@ -97,7 +98,7 @@ class SummaryPage(QWidget):
             "No cambia nada: solo mira y te explica lo que encuentra."))
 
         hero = QFrame()
-        hero.setObjectName("Card")
+        hero.setFrameShape(QFrame.StyledPanel)
         hl = QVBoxLayout(hero)
         hl.setContentsMargins(24, 22, 24, 22)
         self.status = QLabel("Todavía no has analizado el equipo")
@@ -109,8 +110,14 @@ class SummaryPage(QWidget):
         hl.addWidget(self.status)
         hl.addWidget(common.readable(self.sub))
         row = QHBoxLayout()
-        self.go = QPushButton("Analizar mi equipo")
-        self.go.setObjectName("Huge")
+        self.go = QPushButton(QIcon.fromTheme("system-search"), "Analizar mi equipo")
+        big = self.go.font()
+        big.setPointSizeF(big.pointSizeF() * 1.2)
+        big.setWeight(QFont.DemiBold)
+        self.go.setFont(big)
+        self.go.setIconSize(QSize(22, 22))
+        self.go.setMinimumHeight(44)
+        self.go.setDefault(True)
         self.go.setCursor(Qt.PointingHandCursor)
         self.go.setToolTip("Revisa procesos, red, autoarranque y configuración de seguridad.")
         self.go.clicked.connect(self.start)
@@ -199,7 +206,7 @@ class SummaryPage(QWidget):
 
     def _card(self, item: Item) -> QFrame:
         card = QFrame()
-        card.setObjectName("Card")
+        card.setFrameShape(QFrame.StyledPanel)
         lay = QHBoxLayout(card)
         lay.setContentsMargins(14, 10, 14, 10)
         dot = QLabel(f"● {theme.SEVERITY_TEXT[item.severity]}")

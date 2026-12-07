@@ -21,7 +21,7 @@ class ProcessesPage(ListPage):
     HELP = ("Todos los programas que se están ejecutando ahora mismo, colgados de quien los "
             "lanzó. Los que instaló tu distribución y no tienen nada raro están ocultos: "
             "desmarca «Ocultar lo legítimo conocido» para verlos todos.")
-    COLUMNS = ["Estado", "Proceso", "PID", "Usuario", "CPU %", "Memoria", "Qué es", "Ejecutable"]
+    COLUMNS = ["Estado", "Proceso", "PID", "Usuario", "CPU %", "Memoria", "VRAM", "Qué es", "Ejecutable"]
     AUTO_REFRESH_MS = 3000
 
     def __init__(self, main):
@@ -123,6 +123,8 @@ class ProcessesPage(ListPage):
             common.text_item(p.user),
             common.text_item(f"{p.cpu:.1f}", sort=p.cpu),
             common.text_item(common.human_bytes(p.rss), sort=p.rss),
+            common.text_item(common.human_bytes(p.vram) if p.vram else "",
+                             "Memoria de la tarjeta gráfica que usa este proceso.", sort=p.vram),
             common.text_item(p.description or ("Hilo del kernel" if p.kernel_thread else ""),
                              p.description),
             common.text_item(p.exe or ("(kernel)" if p.kernel_thread else "(sin permiso para verlo)"),
@@ -150,6 +152,10 @@ class ProcessesPage(ListPage):
         parts.append(f"<p><b>Orden completa:</b> <code>{e(p.cmdline or '-')}</code></p>")
         parts.append(f"<p><b>Usuario:</b> {e(p.user)} · <b>Iniciado:</b> {started} · "
                      f"<b>Estado:</b> {e(p.status)}</p>")
+        mem = f"<b>Memoria:</b> {common.human_bytes(p.rss)}"
+        if p.vram:
+            mem += f" · <b>Memoria de vídeo (VRAM):</b> {common.human_bytes(p.vram)}"
+        parts.append(f"<p>{mem}</p>")
         return "".join(parts)
 
     def on_link(self, action: str, arg: str) -> None:
@@ -184,7 +190,7 @@ class ProcessesPage(ListPage):
                     e(f"{la.ip}:{la.port} → {ra.ip + ':' + str(ra.port) if ra else '(escuchando)'} {st}")
                     for la, ra, st in conns[:30]) + "</p>")
             if suspicious_libs:
-                html.append("<p style='color:#ff7570'><b>Librerías cargadas desde sitios raros:</b><br>"
+                html.append(f"<p style='color:{theme.SEVERITY_COLOR[Severity.HIGH]}'><b>Librerías cargadas desde sitios raros:</b><br>"
                             + "<br>".join(e(x) for x in suspicious_libs) + "</p>")
             files = d.get("open_files", [])
             if files:
@@ -198,7 +204,7 @@ class ProcessesPage(ListPage):
                 self.detail.setHtml("".join(html))
 
         def failed(msg: str) -> None:
-            self.detail.append(f"<p style='color:#ff7570'>No se pudieron leer los detalles: "
+            self.detail.append(f"<p style='color:{theme.SEVERITY_COLOR[Severity.HIGH]}'>No se pudieron leer los detalles: "
                                f"{common.escape(msg)} (¿proceso de otro usuario? Necesita root).</p>")
 
         run_task(work, done, failed)

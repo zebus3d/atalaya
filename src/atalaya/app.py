@@ -58,8 +58,10 @@ def main(argv: list[str] | None = None) -> int:
     app = QApplication(sys.argv[:1])
     app.setApplicationName("Atalaya")
     app.setDesktopFileName("atalaya")
-    app.setStyle("Fusion")
+    # Sin setStyle: Qt usa el estilo y la paleta del escritorio (Breeze en Plasma, con el
+    # esquema de color y el acento del usuario). En otros escritorios, el suyo o Fusion.
     app.setWindowIcon(_icon())
+    theme.init(app)
     app.setStyleSheet(theme.build_qss())
     win = MainWindow()
     win.show()

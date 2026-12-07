@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QHBoxLayout, QHeade
 
 from ..services import trust
 from ..services.findings import Severity
-from . import common
+from . import common, theme
 
 
 class FilterProxy(common.SeverityProxy):
@@ -188,7 +188,7 @@ class ListPage(QWidget):
 
     # --- utilidades ----------------------------------------------------------------
     def _empty_detail(self) -> str:
-        return ("<p style='color:#a7aebb'>Selecciona una fila para ver qué es, por qué "
+        return (f"<p style='color:{theme.MUTED}'>Selecciona una fila para ver qué es, por qué "
                 "está marcada y qué puedes hacer. Clic derecho para más acciones.</p>")
 
     def current_obj(self) -> Any:

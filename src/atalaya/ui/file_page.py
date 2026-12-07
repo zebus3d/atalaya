@@ -179,7 +179,7 @@ class FilePage(QWidget):
         self.tabs.addTab(hw, "Buscar una huella")
 
         self._set_enabled(False)
-        self.info.setHtml("<p style='color:#a7aebb'>Todavía no has elegido ningún fichero.</p>")
+        self.info.setHtml(f"<p style='color:{theme.MUTED}'>Todavía no has elegido ningún fichero.</p>")
 
     # --- carga ---------------------------------------------------------------------------
     def dragEnterEvent(self, event):
@@ -262,9 +262,9 @@ class FilePage(QWidget):
         for src, txt in desc:
             html.append(f"<p><b>{e(src)}:</b> {e(txt)}</p>")
         if st.st_mode & 0o4000:
-            html.append("<p style='color:#f5a04f'>● Tiene el permiso SUID: se ejecuta con los "
+            html.append(f"<p style='color:{theme.SEVERITY_COLOR[Severity.MEDIUM]}'>● Tiene el permiso SUID: se ejecuta con los "
                         "privilegios de su dueño.</p>")
-        html.append("<p style='color:#a7aebb'>Pulsa «Consultar en VirusTotal» para ver si algún "
+        html.append(f"<p style='color:{theme.MUTED}'>Pulsa «Consultar en VirusTotal» para ver si algún "
                     "antivirus lo conoce.</p>")
         self.info.setHtml("".join(html))
         self._base_html = "".join(html[:-1])

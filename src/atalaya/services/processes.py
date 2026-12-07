@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 
 import psutil
 
-from . import describe, pkgowner, privileged, trust
+from . import describe, gpu, pkgowner, privileged, trust
 from .findings import Flag, Severity, worst
 from .paths import is_hidden_path, is_writable_exec_location
 
@@ -34,6 +34,7 @@ class ProcInfo:
     started: float
     status: str
     kernel_thread: bool
+    vram: int = 0  # bytes de memoria de vídeo (0 si no usa la GPU o no se puede leer)
     flags: list[Flag] = field(default_factory=list)
     description: str = ""
     verified: bool = False
@@ -126,6 +127,10 @@ def snapshot(with_env: bool = True) -> list[ProcInfo]:
     # Con el ayudante de administrador: ejecutable real y LD_PRELOAD de TODOS los procesos.
     root_info: dict = privileged.try_call("proc_info", default={}) or {}
     procs: list[ProcInfo] = []
+    try:
+        vram = gpu.vram_by_pid()
+    except OSError:
+        vram = {}
     attrs = ["pid", "ppid", "name", "username", "uids", "cpu_percent", "memory_info",
              "create_time", "status", "cmdline"]
     for p in psutil.process_iter(attrs, ad_value=None):
@@ -152,6 +157,7 @@ def snapshot(with_env: bool = True) -> list[ProcInfo]:
             started=info.get("create_time") or 0.0,
             status=info.get("status") or "",
             kernel_thread=kthread,
+            vram=vram.get(pid, 0),
         )
         proc.flags = assess(proc.name, exe_raw, cmd, env, uids.real if uids else None, kthread)
         if not exe_raw and not kthread:

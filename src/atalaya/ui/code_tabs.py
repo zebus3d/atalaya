@@ -33,13 +33,13 @@ class AsmHighlighter(QSyntaxHighlighter):
         super().__init__(doc)
         self.rules = [
             (QRegularExpression(r"^\s*[0-9a-f]+:"), _fmt(theme.CODE_COMMENT)),         # dirección
-            (QRegularExpression(r"^[0-9a-f]+ <[^>]+>:"), _fmt("#6fa0ff", True)),     # función
-            (QRegularExpression(r"\b(call|jmp|j[a-z]{1,3}|ret|syscall)\b"), _fmt("#f5a04f", True)),
-            (QRegularExpression(r"<[^>]+>"), _fmt("#6fcf8c")),                       # destino
-            (QRegularExpression(r"\b(if|else|while|for|return|do|goto|switch|case)\b"), _fmt("#f5a04f", True)),
+            (QRegularExpression(r"^[0-9a-f]+ <[^>]+>:"), _fmt(theme.CODE["function"], True)),     # función
+            (QRegularExpression(r"\b(call|jmp|j[a-z]{1,3}|ret|syscall)\b"), _fmt(theme.CODE["jump"], True)),
+            (QRegularExpression(r"<[^>]+>"), _fmt(theme.CODE["target"])),                       # destino
+            (QRegularExpression(r"\b(if|else|while|for|return|do|goto|switch|case)\b"), _fmt(theme.CODE["jump"], True)),
             (QRegularExpression(r"\b(void|int|char|long|uint\d+_t|int\d+_t|undefined\d?|bool|ulong|uint)\b"),
-             _fmt("#c792ea")),
-            (QRegularExpression(r'"[^"]*"'), _fmt("#d9c34a")),
+             _fmt(theme.CODE["number"])),
+            (QRegularExpression(r'"[^"]*"'), _fmt(theme.CODE["string"])),
             (QRegularExpression(r"(;|//).*$"), _fmt(theme.CODE_COMMENT)),
         ]
 
@@ -58,7 +58,7 @@ class CapabilitiesTab(common.ReadableBrowser):
         self.show_empty()
 
     def show_empty(self) -> None:
-        self.setHtml("<p style='color:#a7aebb'>Elige un fichero para ver qué puede hacer.</p>")
+        self.setHtml(f"<p style='color:{theme.MUTED}'>Elige un fichero para ver qué puede hacer.</p>")
 
     def show_loading(self) -> None:
         self.setHtml("<p>Leyendo el programa…</p>")
@@ -69,7 +69,7 @@ class CapabilitiesTab(common.ReadableBrowser):
         traits = elfinfo.traits(info)
         pkg = pkgowner.package_of(str(path))
         html = ["<h3>¿Qué puede hacer este programa?</h3>",
-                "<p style='color:#a7aebb'>Se deduce de las funciones del sistema que usa, sin "
+                f"<p style='color:{theme.MUTED}'>Se deduce de las funciones del sistema que usa, sin "
                 "ejecutarlo. Que <i>pueda</i> hacer algo no quiere decir que lo haga: un navegador "
                 "se conecta a la red y un instalador ejecuta programas. Lo que importa es si encaja "
                 "con lo que se supone que es.</p>"]
@@ -116,7 +116,7 @@ class CapabilitiesTab(common.ReadableBrowser):
         self.setHtml("".join(html))
 
     def show_other(self, msg: str) -> None:
-        self.setHtml(f"<p>{common.escape(msg)}</p><p style='color:#a7aebb'>Esta pestaña analiza "
+        self.setHtml(f"<p>{common.escape(msg)}</p><p style='color:{theme.MUTED}'>Esta pestaña analiza "
                      "programas de Linux (ELF) y scripts. Para otros ficheros, mira las «Cadenas» y "
                      "VirusTotal.</p>")
 
@@ -172,7 +172,6 @@ class CodeTab(QWidget):
         self.code.setLineWrapMode(QPlainTextEdit.NoWrap)
         mono = QFontDatabase.systemFont(QFontDatabase.FixedFont)
         self.code.setFont(mono)
-        self.code.setStyleSheet(f"font-family: '{mono.family()}'; font-size: {theme.FONT_BASE};")
         self.highlighter = AsmHighlighter(self.code.document())
         rl.addWidget(self.code, 1)
         split.addWidget(right)

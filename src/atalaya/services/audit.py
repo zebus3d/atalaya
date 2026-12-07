@@ -10,6 +10,7 @@ import errno
 import os
 import re
 import shutil
+import socket
 import stat
 import subprocess
 from collections.abc import Callable
@@ -18,7 +19,7 @@ from pathlib import Path
 
 import psutil
 
-from . import pkgowner, privileged
+from . import pkgowner, ports, privileged
 from .findings import AuditFinding, Severity
 from .paths import is_writable_exec_location
 
@@ -270,9 +271,16 @@ def check_exposed_ports() -> list[AuditFinding]:
             name = psutil.Process(c.pid).name() if c.pid else "?"
         except psutil.Error:
             name = "?"
+        proto = "tcp" if c.type == socket.SOCK_STREAM else "udp"
+        known = ports.lookup(c.laddr.port, proto)
+        if name == "?" and known:
+            name = known[0]
+        detail = ("Cualquier equipo de tu red puede conectarse a este servicio. Si no "
+                  "lo usas, desactívalo o bloquéalo en el cortafuegos.")
+        if known:
+            detail = ports.hint(c.laddr.port, proto) + " " + detail
         out.append(AuditFinding("ports", Severity.LOW, f"Puerto {c.laddr.port} abierto a la red ({name})",
-                                "Cualquier equipo de tu red puede conectarse a este servicio. Si no "
-                                "lo usas, desactívalo o bloquéalo en el cortafuegos."))
+                                detail))
     if not out:
         out.append(AuditFinding("ports", Severity.INFO, "Ningún servicio escucha hacia la red",
                                 "Todo lo que escucha lo hace solo en este equipo."))

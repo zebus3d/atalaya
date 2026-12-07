@@ -5,7 +5,8 @@ from __future__ import annotations
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import QCheckBox, QLineEdit, QMenu
 
-from ..services import describe, network
+from ..services import describe, network, ports
+from ..services.findings import Severity
 from . import common, theme
 from .list_page import ListPage, copy_text, search_web
 from .workers import run_task
@@ -65,7 +66,7 @@ class NetworkPage(ListPage):
                 return ports is None or c.lport in ports or c.rport in ports
             self.proxy.predicate = match
         self.port.setStyleSheet("" if ports is not None or not self.port.text().strip()
-                                else "border-color: #ff7570;")
+                                else f"border: 1px solid {theme.SEVERITY_COLOR[Severity.HIGH]};")
         self.proxy.invalidateFilter()
         self.after_filter()
 
@@ -137,8 +138,12 @@ class NetworkPage(ListPage):
             kind = "una dirección de internet" if network.is_public(c.raddr) else "tu red local o este equipo"
             html.append(f"<p>Conectado a <b>{e(c.raddr)}</b>, puerto {c.rport} ({kind}). "
                         f"<a href='atalaya:/dns?x'>¿De quién es esta IP?</a></p>")
+            port = c.rport
         else:
             html.append(f"<p>Espera conexiones en el puerto <b>{c.lport}</b> ({c.proto.upper()}).</p>")
+            port = c.lport
+        if hint := ports.hint(port, c.proto):
+            html.append(f"<p><b>¿De qué es ese puerto?</b> {e(hint)}</p>")
         html.append("<p><b>Avisos:</b></p>" + common.flags_html(c.flags))
         if c.exe:
             html.append(f"<p><b>Ejecutable:</b> {e(c.exe)}</p>")
