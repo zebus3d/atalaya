@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QModelIndex
+from PySide6.QtCore import QModelIndex, Qt
 from PySide6.QtWidgets import QMenu, QMessageBox
 
 from ..services import autoruns, control, describe, trust
@@ -47,6 +47,8 @@ class AutorunsPage(ListPage):
         self.refresh_btn.setEnabled(True)
         self.scan = scan
         ident = self.remember_selection()
+        scroll = self.view.verticalScrollBar().value()
+        self.view.setUpdatesEnabled(False)
         self.model.removeRows(0, self.model.rowCount())
         groups: dict[str, list[autoruns.AutorunEntry]] = {}
         for e in scan.entries:
@@ -54,9 +56,17 @@ class AutorunsPage(ListPage):
         for category in sorted(groups):
             entries = groups[category]
             sev = worst([f for e in entries for f in e.flags])
-            head = [common.text_item(f"{category} ({len(entries)})", sort=int(sev))]
+            head = [common.text_item(category)]
             head += [common.text_item("") for _ in self.COLUMNS[1:]]
-            head[0].setForeground(theme.severity_qcolor(sev) if sev else head[0].foreground())
+            # La gravedad solo para ordenar: text_item con sort numérico la alinearía a la
+            # derecha, y como la cabecera ocupa toda la fila el nombre quedaba fuera de vista.
+            head[0].setData(int(sev), common.SEV_ROLE)
+            head[0].setData(category, common.GROUP_ROLE)
+            font = head[0].font()
+            font.setBold(True)
+            head[0].setFont(font)
+            if sev:  # sin gravedad, el color de texto del tema (un pincel vacío sale negro)
+                head[0].setForeground(theme.severity_qcolor(sev))
             for e in sorted(entries, key=lambda e: (-e.severity, e.name.lower())):
                 head[0].appendRow(self._row(e))
             self.model.appendRow(head)
@@ -64,12 +74,21 @@ class AutorunsPage(ListPage):
         self.resize_columns()
         self.view.setColumnWidth(0, max(self.view.columnWidth(0), 260))
         self.restore_selection(ident)
+        self.view.verticalScrollBar().setValue(scroll)
+        self.view.setUpdatesEnabled(True)  # se pinta una vez, ya con los grupos cerrados
 
     def after_filter(self) -> None:
         super().after_filter()
         root = QModelIndex()
         for r in range(self.proxy.rowCount(root)):  # las cabeceras de grupo ocupan toda la fila
             self.view.setFirstColumnSpanned(r, root, True)
+            # Recuento de lo que se ve, no del total: con los filtros, «(29)» sobre dos filas
+            # visibles no se entiende.
+            idx = self.proxy.index(r, 0, root)
+            src = self.model.itemFromIndex(self.proxy.mapToSource(idx))
+            shown, total = self.proxy.rowCount(idx), src.rowCount()
+            count = f"{shown}" if shown == total else f"{shown} de {total}"
+            src.setText(f"{src.data(common.GROUP_ROLE)} · {count}")
         if self.scan and self.scan.denied:
             self.status.setText(self.status.text() + f" · {len(self.scan.denied)} sitios sin "
                                 "permiso de lectura (desbloquea el modo administrador para verlos)")

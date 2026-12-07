@@ -217,8 +217,10 @@ class ListPage(QWidget):
     def after_filter(self) -> None:
         self._restoring = True
         try:
-            self.view.expandAll()
-            self._collapse_remembered()
+            if self._collapsed:
+                self._expand_except_remembered()
+            else:
+                self.view.expandAll()
         finally:
             self._restoring = False
         self.update_status()
@@ -226,24 +228,26 @@ class ListPage(QWidget):
     def _branch_identity(self, idx: QModelIndex) -> Any:
         idx = idx.siblingAtColumn(0)
         obj = idx.data(common.DATA_ROLE)
-        return self.obj_identity(obj) if obj is not None else ("grupo", idx.data())
+        if obj is not None:
+            return self.obj_identity(obj)
+        return ("grupo", idx.data(common.GROUP_ROLE) or idx.data())
 
     def _track_branch(self, idx: QModelIndex, expanded: bool) -> None:
         if self._restoring:
             return
         (self._collapsed.discard if expanded else self._collapsed.add)(self._branch_identity(idx))
 
-    def _collapse_remembered(self, parent: QModelIndex = QModelIndex()) -> None:
-        if not self._collapsed:
-            return
+    def _expand_except_remembered(self, parent: QModelIndex = QModelIndex()) -> None:
+        """Abre todas las ramas menos las que cerró el usuario, sin abrirlas nunca de paso
+        (abrir todo y cerrar después se ve como un parpadeo). Lo que cuelga de una rama
+        cerrada se deja abierto, para que esté igual que antes si la vuelve a abrir."""
         for r in range(self.proxy.rowCount(parent)):
             idx = self.proxy.index(r, 0, parent)
             if not self.proxy.hasChildren(idx):
                 continue
-            if self._branch_identity(idx) in self._collapsed:
-                self.view.collapse(idx)
-            else:
-                self._collapse_remembered(idx)
+            self._expand_except_remembered(idx)
+            if self._branch_identity(idx) not in self._collapsed:
+                self.view.expand(idx)
 
     def update_status(self) -> None:
         total = self._count(self.model)

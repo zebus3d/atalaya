@@ -112,13 +112,15 @@ class ProcessesPage(ListPage):
         for p in procs:
             parent_row = rows.get(p.ppid) if tree and p.ppid in by_pid and p.ppid != p.pid else None
             (parent_row[0] if parent_row else self.model).appendRow(rows[p.pid])
-        self.view.setUpdatesEnabled(True)
         self.after_filter()
         if not self.view.header().sectionSize(1) or not getattr(self, "_sized", False):
             self.resize_columns()
             self._sized = True
         self.restore_selection(ident)
         self.view.verticalScrollBar().setValue(scroll)
+        # Todo lo anterior con el repintado parado: la lista se ve una sola vez, ya
+        # con las ramas cerradas, la selección y el scroll en su sitio.
+        self.view.setUpdatesEnabled(True)
 
     def _row(self, p: processes.ProcInfo):
         sev = p.severity

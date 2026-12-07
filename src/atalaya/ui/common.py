@@ -16,6 +16,7 @@ from . import theme
 
 SEV_ROLE = Qt.UserRole + 1     # gravedad numérica, para ordenar
 DATA_ROLE = Qt.UserRole + 2    # objeto de servicio asociado a la fila
+GROUP_ROLE = Qt.UserRole + 3   # clave estable de una fila de grupo (no cambia con el recuento)
 
 
 def page_header(title: str, help_text: str) -> QWidget:
