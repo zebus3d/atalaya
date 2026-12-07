@@ -72,7 +72,7 @@ class AutorunsPage(ListPage):
             self.view.setFirstColumnSpanned(r, root, True)
         if self.scan and self.scan.denied:
             self.status.setText(self.status.text() + f" · {len(self.scan.denied)} sitios sin "
-                                "permiso de lectura (ejecuta como root para verlos)")
+                                "permiso de lectura (desbloquea el modo administrador para verlos)")
 
     def _row(self, e: autoruns.AutorunEntry):
         name = e.name + (" ★" if trust.is_trusted(e.key) else "")

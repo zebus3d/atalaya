@@ -9,7 +9,7 @@ import signal
 import psutil
 from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QLabel, QMenu, QMessageBox, QProgressBar
 
-from ..services import processes, trust
+from ..services import privileged, processes, trust
 from ..services.findings import Severity
 from . import common, theme
 from .list_page import ListPage, copy_text, search_web
@@ -143,7 +143,7 @@ class ProcessesPage(ListPage):
         parts.append("<p><b>Avisos:</b></p>" + common.flags_html(p.flags))
         origin = "Instalado por un paquete de la distribución." if p.verified else (
             "No lo instaló ningún paquete de la distribución." if p.exe and not p.kernel_thread else "")
-        if p.exe_from_cmdline:
+        if p.exe_from_cmdline and not privileged.has_root():
             origin += (" <i>(Sin root no se puede leer el ejecutable real de este proceso; la ruta "
                        "sale de su línea de órdenes, que un programa puede falsear.)</i>")
         parts.append(f"<p><b>Ejecutable:</b> {e(p.exe or '-')}<br>{origin}</p>")
@@ -184,7 +184,7 @@ class ProcessesPage(ListPage):
                     e(f"{la.ip}:{la.port} → {ra.ip + ':' + str(ra.port) if ra else '(escuchando)'} {st}")
                     for la, ra, st in conns[:30]) + "</p>")
             if suspicious_libs:
-                html.append("<p style='color:#ef5350'><b>Librerías cargadas desde sitios raros:</b><br>"
+                html.append("<p style='color:#ff7570'><b>Librerías cargadas desde sitios raros:</b><br>"
                             + "<br>".join(e(x) for x in suspicious_libs) + "</p>")
             files = d.get("open_files", [])
             if files:
@@ -198,7 +198,7 @@ class ProcessesPage(ListPage):
                 self.detail.setHtml("".join(html))
 
         def failed(msg: str) -> None:
-            self.detail.append(f"<p style='color:#ef5350'>No se pudieron leer los detalles: "
+            self.detail.append(f"<p style='color:#ff7570'>No se pudieron leer los detalles: "
                                f"{common.escape(msg)} (¿proceso de otro usuario? Necesita root).</p>")
 
         run_task(work, done, failed)

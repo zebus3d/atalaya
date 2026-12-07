@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 
 import psutil
 
-from . import describe, pkgowner, trust
+from . import describe, pkgowner, privileged, trust
 from .findings import Flag, Severity, worst
 from .paths import is_hidden_path, is_writable_exec_location
 
@@ -123,6 +123,8 @@ def _exe_from_cmdline(cmd: list[str]) -> str:
 def snapshot(with_env: bool = True) -> list[ProcInfo]:
     """Lista de todos los procesos visibles con sus marcas. Bloqueante (hilo)."""
     pkgowner.load()
+    # Con el ayudante de administrador: ejecutable real y LD_PRELOAD de TODOS los procesos.
+    root_info: dict = privileged.try_call("proc_info", default={}) or {}
     procs: list[ProcInfo] = []
     attrs = ["pid", "ppid", "name", "username", "uids", "cpu_percent", "memory_info",
              "create_time", "status", "cmdline"]
@@ -130,10 +132,12 @@ def snapshot(with_env: bool = True) -> list[ProcInfo]:
         info = p.info
         pid = info["pid"]
         cmd = info.get("cmdline") or []
-        exe_raw = _raw_exe(pid)
+        exe_raw = _raw_exe(pid) or root_info.get(str(pid), {}).get("exe", "")
         # Un hilo del kernel no tiene cmdline ni exe y su padre es kthreadd (2) o 0.
         kthread = not cmd and not exe_raw and (info.get("ppid") in (0, 2) or pid == 2)
         env = _safe(p.environ, None) if with_env and not kthread else None
+        if env is None and str(pid) in root_info:
+            env = root_info[str(pid)].get("inject") or None
         uids = info.get("uids")
         mem = info.get("memory_info")
         proc = ProcInfo(
@@ -165,6 +169,18 @@ def snapshot(with_env: bool = True) -> list[ProcInfo]:
 def details(pid: int) -> dict[str, object]:
     """Todo lo que se puede leer de un proceso, para el panel de propiedades."""
     p = psutil.Process(pid)
+    if privileged.active() and not os.access(f"/proc/{pid}/environ", os.R_OK):
+        d = privileged.call("proc_details", pid)  # proceso de root o de otro usuario
+        out: dict[str, object] = {
+            "pid": pid, "exe": d["exe"], "cwd": d["cwd"], "cmdline": _safe(p.cmdline, []),
+            "user": _safe(p.username, ""), "environ": {f"({d['environ_count']} variables)": ""},
+            "open_files": d["open_files"], "libraries": d["libraries"], "threads": d["threads"],
+            "connections": [(_Addr(*la) if la else None, _Addr(*ra) if ra else None, st)
+                            for la, ra, st in d["connections"]],
+        }
+        out["owner_package"] = pkgowner.owner(d["exe"].removesuffix(" (deleted)")) or ""
+        out["description"] = describe.describe(_safe(p.name, ""), d["exe"])
+        return out
     out: dict[str, object] = {}
     out["pid"] = pid
     out["exe"] = _raw_exe(pid) or _safe(p.exe, "")
@@ -182,6 +198,16 @@ def details(pid: int) -> dict[str, object]:
     out["owner_package"] = pkgowner.owner(str(out["exe"]).removesuffix(" (deleted)")) or ""
     out["description"] = describe.describe(_safe(p.name, ""), str(out["exe"]))
     return out
+
+
+class _Addr:
+    """Dirección (ip, puerto) con los mismos atributos que las de psutil."""
+
+    def __init__(self, ip: str, port: int):
+        self.ip, self.port = ip, port
+
+    def __bool__(self) -> bool:
+        return bool(self.ip)
 
 
 def send(pid: int, sig: signal.Signals) -> None:

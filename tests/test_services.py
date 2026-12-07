@@ -1,5 +1,6 @@
 """Pruebas de la lógica pura (sin Qt, salvo parse_ports)."""
 
+import json
 import os
 import stat
 import tempfile
@@ -161,3 +162,77 @@ class Network(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Helper(unittest.TestCase):
+    """El ayudante corre como root: su lista blanca es lo que impide filtrar secretos."""
+
+    def setUp(self):
+        from atalaya import helper
+        self.h = helper
+
+    def test_allowed(self):
+        self.assertEqual(self.h.allowed("/etc/sudoers"), os.path.realpath("/etc/sudoers"))
+        self.h.allowed("/var/spool/cron/root")
+
+    def test_denied(self):
+        for bad in ("/etc/shadow", "/etc/sudoers.d/../shadow", "/root/.ssh/id_rsa",
+                    "/root/.ssh/id_ed25519.pub", "/etc/NetworkManager/system-connections/x",
+                    "relative/path", "/etc/sudoers\0x", "/etc/sudoersX"):
+            with self.subTest(bad=bad), self.assertRaises(PermissionError):
+                self.h.allowed(bad)
+
+    def test_symlink_escape(self):
+        with tempfile.TemporaryDirectory() as d:
+            link = os.path.join(d, "l")
+            os.symlink("/etc/shadow", link)
+            with mock.patch.object(self.h, "READ_PATHS", (d + "/",)), self.assertRaises(PermissionError):
+                self.h.allowed(link)
+
+    def test_unknown_op_rejected(self):
+        import io
+        out = io.StringIO()
+        with mock.patch("sys.stdin", io.StringIO('{"id":1,"op":"exec","arg":"id"}\n{"id":2,"op":"ping"}\n')), \
+                mock.patch("sys.stdout", out):
+            self.h.main()
+        lines = [json.loads(x) for x in out.getvalue().splitlines()]
+        self.assertFalse(lines[0]["ok"])
+        self.assertIn("no permitida", lines[0]["error"])
+        self.assertTrue(lines[1]["ok"])
+
+
+class Contrast(unittest.TestCase):
+    """Que un cambio de color no deje texto ilegible (WCAG 2.2 AA: 4,5:1)."""
+
+    @staticmethod
+    def ratio(a, b):
+        def lum(h):
+            c = [int(h[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+            c = [x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
+            return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+        hi, lo = sorted((lum(a), lum(b)), reverse=True)
+        return (hi + 0.05) / (lo + 0.05)
+
+    @staticmethod
+    def blend(fg, bg, alpha):
+        f = [int(fg[i:i + 2], 16) for i in (1, 3, 5)]
+        b = [int(bg[i:i + 2], 16) for i in (1, 3, 5)]
+        return "#" + "".join(f"{round(x * alpha + y * (1 - alpha)):02x}" for x, y in zip(f, b))
+
+    def test_tokens(self):
+        from atalaya.ui import theme as t
+        pairs = [(t.TEXT, t.SURFACE), (t.MUTED, t.SURFACE), (t.MUTED, t.SURFACE_ALT),
+                 (t.MUTED, t.BG), ("#ffffff", t.ACCENT_FILL), ("#ffffff", t.ACCENT_FILL_HOVER),
+                 (t.CODE_COMMENT, t.SURFACE)]
+        for fg, bg in pairs:
+            with self.subTest(fg=fg, bg=bg):
+                self.assertGreaterEqual(self.ratio(fg, bg), 4.5)
+
+    def test_severity_on_tinted_rows(self):
+        from atalaya.ui import theme as t
+        for sev, color in t.SEVERITY_COLOR.items():
+            for row in (t.SURFACE, "#22262e"):
+                tint = self.blend(color, row, (26 if sev == 1 else 40) / 255)
+                with self.subTest(sev=sev, row=row):
+                    self.assertGreaterEqual(self.ratio(color, tint), 4.5)
+                    self.assertGreaterEqual(self.ratio(t.TEXT, tint), 4.5)

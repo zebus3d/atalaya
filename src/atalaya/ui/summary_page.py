@@ -107,7 +107,7 @@ class SummaryPage(QWidget):
         self.sub.setObjectName("Muted")
         self.sub.setWordWrap(True)
         hl.addWidget(self.status)
-        hl.addWidget(self.sub)
+        hl.addWidget(common.readable(self.sub))
         row = QHBoxLayout()
         self.go = QPushButton("Analizar mi equipo")
         self.go.setObjectName("Huge")
@@ -188,7 +188,7 @@ class SummaryPage(QWidget):
             sub += f" Hay {len(low)} detalle{'s' if len(low) > 1 else ''} menor{'es' if len(low) > 1 else ''} abajo, casi siempre inofensivos."
         if r.denied:
             sub += (f" Sin permisos de administrador no se han podido leer {r.denied} sitios; "
-                    "el análisis completo requiere ejecutar Atalaya como root.")
+                    "desbloquea el modo administrador (arriba) para revisarlo todo.")
         self.sub.setText(sub)
         for item in r.items[:MAX_CARDS]:
             self.list_lay.insertWidget(self.list_lay.count() - 1, self._card(item))
@@ -209,14 +209,14 @@ class SummaryPage(QWidget):
         lay.addWidget(dot, 0, Qt.AlignTop)
         text = QVBoxLayout()
         t = QLabel(common.escape(item.title))
-        t.setStyleSheet("font-weight: 600;")
+        t.setObjectName("CardTitle")
         t.setWordWrap(True)
         d = QLabel(item.detail)
         d.setObjectName("Muted")
         d.setWordWrap(True)
         d.setTextFormat(Qt.PlainText)
         text.addWidget(t)
-        text.addWidget(d)
+        text.addWidget(common.readable(d))
         lay.addLayout(text, 1)
         btn = QPushButton(f"Ver en {item.where_label}")
         btn.setToolTip("Abre la pestaña donde está, con más detalle y acciones.")

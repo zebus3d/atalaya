@@ -18,11 +18,10 @@ from pathlib import Path
 
 import psutil
 
-from . import pkgowner
+from . import pkgowner, privileged
 from .findings import AuditFinding, Severity
 from .paths import is_writable_exec_location
 
-IS_ROOT = os.geteuid() == 0
 
 
 def _run(cmd: list[str], timeout: int = 30) -> subprocess.CompletedProcess[str] | None:
@@ -82,7 +81,9 @@ def hidden_pids(pid_max: int | None = None) -> list[int]:
 
 
 def check_hidden_processes() -> list[AuditFinding]:
-    pids = hidden_pids()
+    pids = privileged.try_call("hidden_pids")
+    if pids is None:
+        pids = hidden_pids()
     if not pids:
         return [AuditFinding("hidden", Severity.INFO, "No hay procesos ocultos",
                              "Todos los procesos que responden aparecen en /proc.")]
@@ -111,16 +112,19 @@ def check_accounts() -> list[AuditFinding]:
         if _pw == "":
             out.append(AuditFinding("accounts", Severity.HIGH, f"Cuenta sin contraseña: {name}",
                                     "El campo de contraseña de /etc/passwd está vacío."))
-    if IS_ROOT:
+    empty = None
+    if os.geteuid() == 0:
         try:
-            for line in Path("/etc/shadow").read_text().splitlines():
-                parts = line.split(":")
-                if len(parts) > 1 and parts[1] == "":
-                    out.append(AuditFinding("accounts", Severity.HIGH,
-                                            f"Cuenta sin contraseña: {parts[0]}",
-                                            "Cualquiera puede entrar como este usuario."))
+            empty = [ln.split(":")[0] for ln in Path("/etc/shadow").read_text().splitlines()
+                     if len(ln.split(":")) > 1 and ln.split(":")[1] == ""]
         except OSError:
             pass
+    else:
+        empty = privileged.try_call("empty_passwords")
+    if empty is not None:
+        for name in empty:
+            out.append(AuditFinding("accounts", Severity.HIGH, f"Cuenta sin contraseña: {name}",
+                                    "Cualquiera puede entrar como este usuario."))
     else:
         out.append(AuditFinding("accounts", Severity.INFO,
                                 "Contraseñas vacías: sin comprobar",
@@ -364,18 +368,19 @@ def check_updates() -> list[AuditFinding]:
 def check_package_integrity() -> list[AuditFinding]:
     """Compara los ficheros instalados con lo que dice el paquete (lento: minutos)."""
     mgr = pkgowner.detect_manager()
+    helper = privileged.try_call("integrity") if os.geteuid() != 0 else None
     if mgr == "pacman":
-        r = _run(["pacman", "-Qkk"], timeout=1800)
+        r = None if helper else _run(["pacman", "-Qkk"], timeout=1800)
         rx = re.compile(r"^warning: ([^:]+): (/\S+) \((.+)\)")
-        text = (r.stdout + r.stderr) if r else ""
+        text = helper["output"] if helper else ((r.stdout + r.stderr) if r else "")
     elif mgr == "rpm":
-        r = _run(["rpm", "-Va"], timeout=1800)
+        r = None if helper else _run(["rpm", "-Va"], timeout=1800)
         rx = re.compile(r"^(\S+)\s+\S?\s*(/\S+)()")
-        text = r.stdout if r else ""
+        text = helper["output"] if helper else (r.stdout if r else "")
     elif mgr == "dpkg":
-        r = _run(["dpkg", "--verify"], timeout=1800)
+        r = None if helper else _run(["dpkg", "--verify"], timeout=1800)
         rx = re.compile(r"^(\S+)\s+\S?\s*(/\S+)()")
-        text = r.stdout if r else ""
+        text = helper["output"] if helper else (r.stdout if r else "")
     else:
         return []
     out = []
@@ -396,7 +401,8 @@ def check_package_integrity() -> list[AuditFinding]:
     if not out:
         out.append(AuditFinding("integrity", Severity.INFO, "Binarios del sistema íntegros",
                                 "Coinciden con lo que instaló el gestor de paquetes."
-                                + ("" if IS_ROOT else " (Sin root algunos ficheros no se pueden leer.)")))
+                                + ("" if privileged.has_root() else
+                                   " (Sin root algunos ficheros no se pueden leer.)")))
     return out
 
 

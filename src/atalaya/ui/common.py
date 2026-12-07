@@ -8,8 +8,8 @@ from pathlib import Path
 
 from PySide6.QtCore import QSortFilterProxyModel, Qt, QUrl
 from PySide6.QtGui import QBrush, QDesktopServices, QStandardItem
-from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QMessageBox, QVBoxLayout,
-                               QWidget)
+from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QMessageBox, QTextBrowser,
+                               QTextEdit, QVBoxLayout, QWidget)
 
 from ..services.findings import Flag, Severity
 from . import theme
@@ -28,7 +28,7 @@ def page_header(title: str, help_text: str) -> QWidget:
     h.setObjectName("PageHelp")
     h.setWordWrap(True)
     lay.addWidget(t)
-    lay.addWidget(h)
+    lay.addWidget(readable(h))
     return w
 
 
@@ -41,6 +41,43 @@ def banner(text: str) -> QFrame:
     lab.setWordWrap(True)
     lay.addWidget(lab)
     return f
+
+
+READABLE_WIDTH = 860  # px: ~90 caracteres a 10,5 pt; más largo se lee mal
+
+
+def readable(label: QLabel) -> QWidget:
+    """Limita una etiqueta con ajuste de línea a un ancho cómodo de lectura.
+
+    Va dentro de una fila con hueco flexible a la derecha: si se pusiera solo
+    setMaximumWidth, Qt calcula el alto para el ancho de la ventana y la última línea
+    sale cortada (medido en la captura del Resumen).
+    """
+    label.setMaximumWidth(READABLE_WIDTH)
+    box = QWidget()
+    box.setStyleSheet("background: transparent;")
+    row = QHBoxLayout(box)
+    row.setContentsMargins(0, 0, 0, 0)
+    row.addWidget(label, 1)
+    row.addStretch(0)
+    return box
+
+
+class ReadableBrowser(QTextBrowser):
+    """QTextBrowser con interlineado y líneas de ancho cómodo aunque el panel sea ancho."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.document().setDefaultStyleSheet(theme.DOC_CSS)
+        self.document().setDocumentMargin(10)
+        self.setLineWrapMode(QTextEdit.FixedPixelWidth)
+        self.setLineWrapColumnOrWidth(READABLE_WIDTH)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        width = min(READABLE_WIDTH, max(200, self.viewport().width() - 24))
+        if self.lineWrapColumnOrWidth() != width:
+            self.setLineWrapColumnOrWidth(width)
 
 
 def severity_item(sev: Severity) -> QStandardItem:
@@ -60,6 +97,8 @@ def text_item(text: str, tooltip: str = "", sort: object = None) -> QStandardIte
         item.setToolTip(tooltip)
     if sort is not None:
         item.setData(sort, SEV_ROLE)
+        if isinstance(sort, (int, float)) and not isinstance(sort, bool):
+            item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)  # números a la derecha
     return item
 
 
@@ -67,7 +106,8 @@ def tint_row(items: list[QStandardItem], sev: Severity) -> None:
     """Fondo suave en las filas que merecen atención; las normales se quedan limpias."""
     if sev < Severity.LOW:
         return
-    brush = QBrush(theme.severity_qcolor(sev, 38 if sev == Severity.LOW else 60))
+    # Tintes suaves: los colores de estado siguen ≥ 4,5:1 encima (medido).
+    brush = QBrush(theme.severity_qcolor(sev, 26 if sev == Severity.LOW else 40))
     for it in items:
         it.setBackground(brush)
 

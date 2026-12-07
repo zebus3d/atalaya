@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 
 import psutil
 
-from . import pkgowner, trust
+from . import pkgowner, privileged, trust
 from .findings import Flag, Severity, worst
 from .processes import SUSPICIOUS_PORTS
 
@@ -79,7 +79,16 @@ def snapshot() -> list[Conn]:
     names: dict[int, str] = {}
     exes: dict[int, str] = {}
     out: list[Conn] = []
-    for sc in psutil.net_connections(kind="inet"):
+    root_info: dict = {}
+    raw = None
+    if privileged.active():  # con el ayudante se ve el proceso de TODAS las conexiones
+        rows = privileged.try_call("net")
+        if rows is not None:
+            raw = [_Raw(r) for r in rows]
+            root_info = privileged.try_call("proc_info", default={}) or {}
+    if raw is None:
+        raw = psutil.net_connections(kind="inet")
+    for sc in raw:
         proto = ("tcp" if sc.type == socket.SOCK_STREAM else "udp") + (
             "6" if sc.family == socket.AF_INET6 else "")
         pid = sc.pid
@@ -91,7 +100,7 @@ def snapshot() -> list[Conn]:
             try:
                 exes[pid] = os.readlink(f"/proc/{pid}/exe")
             except OSError:
-                exes[pid] = ""
+                exes[pid] = root_info.get(str(pid), {}).get("exe", "")
         c = Conn(
             proto=proto,
             laddr=sc.laddr.ip if sc.laddr else "",
@@ -107,6 +116,22 @@ def snapshot() -> list[Conn]:
         c.verified = trust.packaged_and_clean([c.exe], c.flags)
         out.append(c)
     return out
+
+
+class _Raw:
+    """Conexión que llega del ayudante, con los atributos de las de psutil."""
+
+    class _A:
+        def __init__(self, v):
+            self.ip, self.port = (v[0], v[1]) if v else ("", 0)
+
+        def __bool__(self):
+            return bool(self.ip)
+
+    def __init__(self, d: dict):
+        self.family, self.type, self.status, self.pid = d["family"], d["type"], d["status"], d["pid"]
+        self.laddr = self._A(d["laddr"]) if d["laddr"] else None
+        self.raddr = self._A(d["raddr"]) if d["raddr"] else None
 
 
 def reverse_dns(addr: str, timeout: float = 2.0) -> str:

@@ -5,7 +5,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QStandardItemModel
 from PySide6.QtWidgets import (QHBoxLayout, QHeaderView, QLabel, QPushButton, QSplitter,
-                               QTextBrowser, QTreeView, QVBoxLayout, QWidget)
+                               QTreeView, QVBoxLayout, QWidget)
 
 from ..services import audit
 from ..services.findings import AuditFinding, Severity
@@ -55,7 +55,7 @@ class AuditPage(QWidget):
         self.view.selectionModel().currentRowChanged.connect(self._on_current)
         self.view.doubleClicked.connect(self._on_double)
 
-        self.detail = QTextBrowser()
+        self.detail = common.ReadableBrowser()
         split = QSplitter(Qt.Vertical)
         split.addWidget(self.view)
         split.addWidget(self.detail)

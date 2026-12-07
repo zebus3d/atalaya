@@ -65,7 +65,7 @@ class NetworkPage(ListPage):
                 return ports is None or c.lport in ports or c.rport in ports
             self.proxy.predicate = match
         self.port.setStyleSheet("" if ports is not None or not self.port.text().strip()
-                                else "border-color: #ef5350;")
+                                else "border-color: #ff7570;")
         self.proxy.invalidateFilter()
         self.after_filter()
 

@@ -7,6 +7,7 @@ en `Scan.denied` para que la interfaz lo diga, en vez de callarlo.
 
 from __future__ import annotations
 
+import fnmatch
 import getpass
 import os
 import re
@@ -17,7 +18,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import describe, pkgowner, trust
+from . import describe, pkgowner, privileged, trust
 from .findings import Flag, Severity, worst
 from .paths import is_writable_exec_location
 
@@ -134,22 +135,55 @@ def file_flags(path: Path) -> list[Flag]:
     return flags
 
 
+# Ficheros que solo conocemos por el ayudante de administrador (sin root, is_file()
+# devuelve False porque no se puede ni hacer stat dentro de una carpeta protegida).
+_helper_files: set[str] = set()
+
+
 def _read(path: Path, denied: list[str]) -> str | None:
     try:
         return path.read_text(errors="replace")
     except PermissionError:
+        if privileged.active():
+            try:
+                return privileged.call("read_file", str(path))
+            except privileged.HelperError as exc:
+                if "FileNotFoundError" in str(exc):
+                    return None  # no existe: no es «sin permiso»
+            except PermissionError:
+                pass
         denied.append(str(path))
+        return None
     except OSError:
-        pass
-    return None
+        return None
 
 
 def _listdir(path: Path, denied: list[str], pattern: str = "*") -> list[Path]:
+    """Contenido de una carpeta que casa con `pattern`.
+
+    Con os.scandir y no con Path.glob: desde Python 3.13 glob se calla los errores de
+    permiso y una carpeta protegida parecería vacía.
+    """
     try:
-        return sorted(p for p in path.glob(pattern))
+        with os.scandir(path) as it:
+            names = [e.name for e in it]
     except PermissionError:
-        denied.append(str(path))
+        listing = privileged.try_call("list_dir", str(path))
+        if listing is None:
+            denied.append(str(path))
+            return []
+        names = []
+        for item in listing:
+            names.append(item["name"])
+            if item.get("file"):
+                _helper_files.add(item["path"])
+    except OSError:
         return []
+    return sorted(path / n for n in names if fnmatch.fnmatch(n, pattern))
+
+
+def _isfile(path: Path) -> bool:
+    return str(path) in _helper_files or path.is_file()
 
 
 # --- systemd ------------------------------------------------------------------------
@@ -271,7 +305,7 @@ def scan_cron(scan: Scan) -> None:
     files += [(p, True) for p in _listdir(Path("/etc/cron.d"), scan.denied)]
     for spool in (Path("/var/spool/cron"), Path("/var/spool/cron/crontabs")):
         if spool.is_dir():
-            files += [(p, False) for p in _listdir(spool, scan.denied) if p.is_file()]
+            files += [(p, False) for p in _listdir(spool, scan.denied) if _isfile(p)]
     for path, system in files:
         text = _read(path, scan.denied)
         if text is None:
@@ -323,6 +357,8 @@ SHELL_FILES = [
     HOME / ".config/fish/config.fish", HOME / ".xprofile", HOME / ".xinitrc",
     Path("/etc/profile"), Path("/etc/bash.bashrc"), Path("/etc/bashrc"),
     Path("/etc/zsh/zshrc"), Path("/etc/zsh/zprofile"), Path("/etc/environment"),
+    Path("/root/.bashrc"), Path("/root/.bash_profile"), Path("/root/.profile"),
+    Path("/root/.zshrc"),
 ]
 
 _SHELL_EXTRA: list[tuple[re.Pattern[str], Severity, str]] = [
@@ -348,9 +384,14 @@ def shell_line_flags(line: str) -> list[Flag]:
 def scan_shell(scan: Scan) -> None:
     files = list(SHELL_FILES) + _listdir(Path("/etc/profile.d"), scan.denied)
     for path in files:
-        if not path.is_file():
+        if str(path).startswith("/root/"):
+            # Sin permiso ni se puede saber si existen: se intenta leer (con el ayudante
+            # si está activo) y, si no existe, se ignora sin contarlo como denegado.
+            text = _read(path, []) if privileged.has_root() else None
+        elif not path.is_file():
             continue
-        text = _read(path, scan.denied)
+        else:
+            text = _read(path, scan.denied)
         if text is None:
             continue
         entry = AutorunEntry("Inicio de la shell", path.name, "(se ejecuta al abrir una shell)",
@@ -512,16 +553,39 @@ def scan_hooks(scan: Scan) -> None:
     ]
     for d, category in simple_dirs:
         for script in _listdir(d, scan.denied):
-            if script.is_file():
+            if _isfile(script):
                 entry = AutorunEntry(category, script.name, str(script), str(script))
                 entry.flags.extend(_script_flags(script, scan.denied))
                 entry.flags.extend(file_flags(script))
                 scan.entries.append(entry)
     rc = Path("/etc/rc.local")
-    if rc.is_file():
+    if _isfile(rc) or rc.exists():
         entry = AutorunEntry("rc.local", "rc.local", str(rc), str(rc))
         entry.flags.extend(_script_flags(rc, scan.denied))
         scan.entries.append(entry)
+
+
+def scan_sudoers(scan: Scan) -> None:
+    """Quién puede usar sudo, y sobre todo quién puede SIN contraseña."""
+    files = [Path("/etc/sudoers")] + _listdir(Path("/etc/sudoers.d"), scan.denied)
+    for f in files:
+        text = _read(f, scan.denied)
+        if text is None:
+            continue
+        for n, line in enumerate(text.splitlines(), 1):
+            s = line.strip()
+            if not s or s.startswith(("#", "Defaults")) or s.startswith(("@include", "#include")):
+                continue
+            if "=" not in s and "ALL" not in s:
+                continue
+            entry = AutorunEntry("Permisos de sudo", f"{f.name}:{n}", s, str(f),
+                                 description="Quién puede ejecutar órdenes como administrador.")
+            if "NOPASSWD" in s:
+                entry.flags.append(Flag(Severity.MEDIUM,
+                                        "Permite usar sudo SIN contraseña: cualquier programa que "
+                                        "se ejecute con esa cuenta puede hacerse root."))
+            entry.flags.extend(file_flags(f))
+            scan.entries.append(entry)
 
 
 def scan_ssh(scan: Scan) -> None:
@@ -559,6 +623,7 @@ SCANNERS: list[tuple[str, Callable[[Scan], None]]] = [
     ("PAM", scan_pam),
     ("hooks", scan_hooks),
     ("SSH", scan_ssh),
+    ("sudo", scan_sudoers),
 ]
 
 

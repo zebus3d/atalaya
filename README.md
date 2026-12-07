@@ -13,6 +13,7 @@ adaptado a cómo funciona Linux:
 | Autoruns | **Autoarranque** | systemd, autostart del escritorio, cron, ficheros de la shell, `ld.so.preload`, módulos del kernel, udev, PAM, hooks de pacman/APT, NetworkManager, init.d, claves SSH |
 | Strings | **Analizar fichero → Cadenas** | Texto ASCII y UTF-16 de un binario, con las «interesantes» marcadas (URLs, IPs, órdenes de shell, credenciales, minería…) |
 | Sigcheck + VirusTotal | **Analizar fichero → VirusTotal** | Consulta por SHA-256 (no envía el fichero) y, con confirmación, subida del fichero |
+| Ghidra (lo básico) | **Analizar fichero → Qué puede hacer / Código** | Traduce las funciones del sistema que usa un programa a frases («se conecta a la red», «carga módulos en el kernel»…), detecta UPX/cifrado; ensamblador por función (objdump) y pseudocódigo C con el decompilador de Ghidra si instalas `rizin` + `rz-ghidra` |
 | — | **Resumen** | Un botón «Analizar mi equipo» y un veredicto en una frase |
 | — | **Auditoría** | Cuentas con UID 0, SUID de root fuera de sitio, procesos ocultos (rootkits), kernel contaminado, cortafuegos, puertos expuestos, SSH, intentos de acceso fallidos, permisos de `/etc`, actualizaciones pendientes, integridad de los paquetes |
 
@@ -34,12 +35,19 @@ adaptado a cómo funciona Linux:
 
 ```bash
 ./run.sh            # crea .venv la primera vez y arranca
+./install.sh        # añade Atalaya al menú de aplicaciones (sin root)
+./install.sh --uninstall
 ```
 
 Requisitos: Python ≥ 3.10, `PySide6` y `psutil` (en Arch: `pacman -S pyside6 python-psutil`).
 
 Sin root funciona, pero no ve el ejecutable de los procesos de otros usuarios ni algunos
-ficheros del sistema; cada sección dice qué no ha podido revisar.
+ficheros del sistema. El botón **«Desbloquear con contraseña de administrador»** pide la
+contraseña una vez (polkit) y arranca un **ayudante de solo lectura** con permisos de root
+(`src/atalaya/helper.py`, instalado en `/usr/local/libexec/atalaya/` como propiedad de root).
+La ventana sigue con tu usuario. El ayudante solo admite una lista cerrada de operaciones y de
+rutas; nunca lee `/etc/shadow` (solo dice qué cuentas tienen la contraseña vacía) ni claves
+privadas, y se cierra al salir de Atalaya.
 
 ### VirusTotal
 
@@ -64,7 +72,6 @@ interfaz. Los hilos solo emiten señales; nunca tocan widgets. Log en
 
 ## Hoja de ruta (ideas)
 
-- **Ayudante con privilegios** (`pkexec`) para ver todo sin ejecutar la interfaz como root.
 - **Línea base y diferencias**: guardar una «foto» del sistema y avisar de lo que ha
   cambiado desde la última vez (servicios nuevos, puertos nuevos, binarios SUID nuevos).
 - **Vigilancia en segundo plano** con notificación cuando aparezca un puerto a la escucha o

@@ -10,11 +10,12 @@ from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyMod
 from PySide6.QtGui import QBrush, QDesktopServices
 from PySide6.QtWidgets import (QCheckBox, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel,
                                QLineEdit, QMessageBox, QPushButton, QSpinBox, QTableView,
-                               QTabWidget, QTextBrowser, QVBoxLayout, QWidget)
+                               QTabWidget, QVBoxLayout, QWidget)
 
 from ..services import describe, pkgowner, strings, virustotal
 from ..services.findings import Severity
 from . import common, theme
+from .code_tabs import CapabilitiesTab, CodeTab, load_target
 from .workers import run_task
 
 
@@ -99,7 +100,7 @@ class FilePage(QWidget):
         # --- Pestaña resumen + VirusTotal
         info = QWidget()
         il = QVBoxLayout(info)
-        self.info = QTextBrowser()
+        self.info = common.ReadableBrowser()
         self.info.setOpenLinks(False)
         self.info.anchorClicked.connect(lambda url: QDesktopServices.openUrl(url))
         il.addWidget(self.info, 1)
@@ -118,6 +119,10 @@ class FilePage(QWidget):
         vt_row.addStretch(1)
         il.addLayout(vt_row)
         self.tabs.addTab(info, "Resumen y VirusTotal")
+        self.caps = CapabilitiesTab()
+        self.tabs.addTab(self.caps, "Qué puede hacer")
+        self.code_tab = CodeTab()
+        self.tabs.addTab(self.code_tab, "Código")
 
         # --- Pestaña cadenas
         st = QWidget()
@@ -174,7 +179,7 @@ class FilePage(QWidget):
         self.tabs.addTab(hw, "Buscar una huella")
 
         self._set_enabled(False)
-        self.info.setHtml("<p style='color:#9aa1ae'>Todavía no has elegido ningún fichero.</p>")
+        self.info.setHtml("<p style='color:#a7aebb'>Todavía no has elegido ningún fichero.</p>")
 
     # --- carga ---------------------------------------------------------------------------
     def dragEnterEvent(self, event):
@@ -218,6 +223,23 @@ class FilePage(QWidget):
 
         run_task(work, self._loaded, lambda m: self.info.setHtml(f"<p>Error: {common.escape(m)}</p>"))
         self._load_strings()
+        self.caps.show_loading()
+        self.code_tab.clear()
+        run_task(lambda _p: load_target(p), lambda res: self._target_loaded(p, res),
+                 lambda m: self.caps.show_other(f"No se pudo leer: {m.split(': ', 1)[-1]}"))
+
+    def _target_loaded(self, path: Path, res) -> None:
+        if path != self.path:
+            return  # el usuario ya eligió otro fichero
+        kind, data = res
+        if kind == "elf":
+            self.caps.show_elf(path, data)
+            self.code_tab.set_elf(path, data)
+        elif kind == "script":
+            self.caps.show_script(path, data)
+            self.code_tab.set_script(data)
+        else:
+            self.caps.show_other(data)
 
     def _loaded(self, res) -> None:
         st, sha = res
@@ -240,9 +262,9 @@ class FilePage(QWidget):
         for src, txt in desc:
             html.append(f"<p><b>{e(src)}:</b> {e(txt)}</p>")
         if st.st_mode & 0o4000:
-            html.append("<p style='color:#f0913a'>● Tiene el permiso SUID: se ejecuta con los "
+            html.append("<p style='color:#f5a04f'>● Tiene el permiso SUID: se ejecuta con los "
                         "privilegios de su dueño.</p>")
-        html.append("<p style='color:#9aa1ae'>Pulsa «Consultar en VirusTotal» para ver si algún "
+        html.append("<p style='color:#a7aebb'>Pulsa «Consultar en VirusTotal» para ver si algún "
                     "antivirus lo conoce.</p>")
         self.info.setHtml("".join(html))
         self._base_html = "".join(html[:-1])

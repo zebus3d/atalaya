@@ -11,8 +11,7 @@ from typing import Any
 from PySide6.QtCore import QModelIndex, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QGuiApplication, QStandardItemModel
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QHBoxLayout, QHeaderView, QLabel,
-                               QLineEdit, QMenu, QPushButton, QSplitter, QTextBrowser,
-                               QTreeView, QVBoxLayout, QWidget)
+                               QLineEdit, QMenu, QPushButton, QSplitter, QTreeView, QVBoxLayout, QWidget)
 
 from ..services import trust
 from ..services.findings import Severity
@@ -127,7 +126,7 @@ class ListPage(QWidget):
         header.setSectionResizeMode(QHeaderView.Interactive)
         header.setStretchLastSection(True)
 
-        self.detail = QTextBrowser()
+        self.detail = common.ReadableBrowser()
         self.detail.setOpenExternalLinks(False)
         self.detail.setOpenLinks(False)
         self.detail.anchorClicked.connect(self._on_link)
@@ -189,7 +188,7 @@ class ListPage(QWidget):
 
     # --- utilidades ----------------------------------------------------------------
     def _empty_detail(self) -> str:
-        return ("<p style='color:#9aa1ae'>Selecciona una fila para ver qué es, por qué "
+        return ("<p style='color:#a7aebb'>Selecciona una fila para ver qué es, por qué "
                 "está marcada y qué puedes hacer. Clic derecho para más acciones.</p>")
 
     def current_obj(self) -> Any:

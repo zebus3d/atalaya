@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import os
 
-from PySide6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QLabel, QMainWindow,
-                               QPushButton, QStackedWidget, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QLabel,
+                               QMainWindow, QMessageBox, QPushButton, QStackedWidget, QVBoxLayout,
+                               QWidget)
 
+from ..services import privileged
 from . import common
 from .audit_page import AuditPage
 from .autoruns_page import AutorunsPage
@@ -73,6 +75,12 @@ class MainWindow(QMainWindow):
             sl.addWidget(b)
             self.stack.addWidget(self.pages[key])
         sl.addStretch(1)
+        self.admin_label = QLabel("● Modo administrador")
+        self.admin_label.setStyleSheet("color: #6fcf8c; background: transparent; padding: 4px 8px;")
+        self.admin_label.setToolTip("Atalaya puede ver todo el sistema (solo lectura).\n"
+                                    "Se desactiva al cerrar Atalaya.")
+        self.admin_label.setVisible(os.geteuid() == 0)
+        sl.addWidget(self.admin_label)
         settings = QPushButton("Ajustes")
         settings.setObjectName("NavButton")
         settings.setToolTip("Clave de VirusTotal y lista de confianza.")
@@ -83,23 +91,66 @@ class MainWindow(QMainWindow):
         bl = QVBoxLayout(body)
         bl.setContentsMargins(0, 0, 0, 0)
         bl.setSpacing(0)
+        self.banner_wrap = None
         if os.geteuid() != 0:
             ban = common.banner(
-                "Estás usando Atalaya sin permisos de administrador. Funciona, pero no puede ver "
-                "los detalles de los procesos de otros usuarios ni algunos ficheros del sistema. "
-                "Lo que no ha podido revisar te lo dice en cada sección.")
-            ban.setContentsMargins(16, 10, 16, 0)
+                "Estás usando Atalaya sin permisos de administrador: no puede ver los procesos de "
+                "otros usuarios ni algunos ficheros del sistema. Desbloquéalo para revisarlo todo.")
+            self.unlock_btn = QPushButton("Desbloquear con contraseña de administrador")
+            self.unlock_btn.setObjectName("Primary")
+            self.unlock_btn.setToolTip(
+                "Pide tu contraseña una vez y arranca un ayudante de SOLO LECTURA con permisos de\n"
+                "administrador. La ventana sigue funcionando con tu usuario.")
+            self.unlock_btn.clicked.connect(self.unlock)
+            ban.layout().addWidget(self.unlock_btn)
+            ban.layout().setStretch(0, 1)
             wrap = QWidget()
             wl = QVBoxLayout(wrap)
             wl.setContentsMargins(16, 10, 16, 0)
             wl.addWidget(ban)
             bl.addWidget(wrap)
+            self.banner_wrap = wrap
         bl.addWidget(self.stack, 1)
 
         root.addWidget(side)
         root.addWidget(body, 1)
         self.setCentralWidget(central)
         self.go("summary")
+
+    def unlock(self) -> None:
+        res = QMessageBox.question(
+            self, "Modo administrador",
+            "Atalaya va a pedirte la contraseña de administrador para poder ver todo el sistema: "
+            "los procesos y conexiones de root, cron, sudoers, /root…\n\n"
+            "• Solo LEE: no cambia ni borra nada.\n"
+            "• La ventana sigue funcionando con tu usuario; los permisos los tiene un pequeño "
+            "ayudante que se cierra al salir de Atalaya.\n"
+            "• La primera vez se instala en /usr/local/libexec/atalaya/.\n\n¿Continuar?")
+        if res != QMessageBox.Yes:
+            return
+        self.unlock_btn.setEnabled(False)
+        self.unlock_btn.setText("Esperando la contraseña…")
+        from .workers import run_task
+        run_task(lambda _p: privileged.start(), self._unlocked, self._unlock_failed)
+
+    def _unlocked(self, _res) -> None:
+        if self.banner_wrap is not None:
+            self.banner_wrap.setVisible(False)
+        self.admin_label.setVisible(True)
+        # Releer lo que se ve con más permisos.
+        for page in (self.processes_page, self.network_page, self.autoruns_page):
+            page.loaded_once = False
+            if page.isVisible():
+                page.refresh()
+
+    def _unlock_failed(self, msg: str) -> None:
+        self.unlock_btn.setEnabled(True)
+        self.unlock_btn.setText("Desbloquear con contraseña de administrador")
+        QMessageBox.warning(self, "Modo administrador", msg.split(": ", 1)[-1])
+
+    def closeEvent(self, event) -> None:
+        privileged.stop()
+        super().closeEvent(event)
 
     def go(self, key: str) -> None:
         self.stack.setCurrentWidget(self.pages[key])
