@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from atalaya.services import autoruns, control, describe, gpu, network, ports, processes, strings, trust, virustotal
+from atalaya.services import audit, autoruns, control, describe, gpu, network, ports, processes, strings, trust, versions, virustotal, vulns
 from atalaya.services.findings import Flag, Severity
 
 
@@ -334,4 +334,118 @@ class Control(unittest.TestCase):
             control.xdg_set_enabled(str(src), True, udir)
             self.assertTrue((udir / "app.desktop").exists())
             self.assertFalse(control.xdg_set_enabled(str(src), False, udir).ok)
+
+
+class Versions(unittest.TestCase):
+    """Casos comprobados contra `vercmp` (pacman) y `dpkg --compare-versions`."""
+
+    def test_alpm(self):
+        lt = [("1.0", "1.1"), ("1.9", "1.10"), ("1.0alpha", "1.0"), ("1.0", "1.0.a"),
+              ("1.0-1", "1.0-2"), ("2.0-1", "1:0.1-1"), ("1.0rc1", "1.0")]
+        for a, b in lt:
+            with self.subTest(a=a, b=b):
+                self.assertLess(versions.alpm_compare(a, b), 0)
+                self.assertGreater(versions.alpm_compare(b, a), 0)
+        self.assertEqual(versions.alpm_compare("1.0", "1.0-5"), 0)  # sin release: no cuenta
+
+    def test_dpkg(self):
+        lt = [("1.0~rc1", "1.0"), ("1.0", "1.0+b1"), ("1.9", "1.10"), ("2.0", "1:0.9"),
+              ("1.5.2-6+deb12u2", "1.5.2-6+deb12u3"), ("1:1.2.13.dfsg-1", "1:1.2.13.dfsg-1+deb12u1"),
+              ("3.0.11-1~deb12u2", "3.0.11-1")]
+        for a, b in lt:
+            with self.subTest(a=a, b=b):
+                self.assertLess(versions.dpkg_compare(a, b), 0)
+                self.assertGreater(versions.dpkg_compare(b, a), 0)
+        self.assertEqual(versions.dpkg_compare("1.00", "1.0"), 0)
+
+
+class Vulns(unittest.TestCase):
+    def test_family(self):
+        cases = {("arch", ""): "arch", ("endeavouros", "arch"): "arch", ("debian", ""): "debian",
+                 ("ubuntu", "debian"): "ubuntu", ("linuxmint", "ubuntu debian"): "ubuntu",
+                 ("kali", "debian"): "apt", ("fedora", ""): "fedora", ("rocky", "rhel centos fedora"): "fedora",
+                 ("opensuse-leap", "suse opensuse"): "suse", ("void", ""): "void", ("nixos", ""): ""}
+        for (i, like), fam in cases.items():
+            with self.subTest(id=i):
+                self.assertEqual(vulns.family({"ID": i, "ID_LIKE": like}), fam)
+
+    def test_arch_match(self):
+        avgs = [
+            {"name": "AVG-1", "packages": ["openssl"], "status": "Fixed", "severity": "High",
+             "type": "arbitrary code execution", "fixed": "3.0.2-1", "issues": ["CVE-2024-1"]},
+            {"name": "AVG-2", "packages": ["openssl"], "status": "Fixed", "severity": "Low",
+             "type": "denial of service", "fixed": "1.0-1", "issues": ["CVE-2010-1"]},
+            {"name": "AVG-3", "packages": ["pam"], "status": "Vulnerable", "severity": "Medium",
+             "type": "unknown", "fixed": None, "issues": ["CVE-2025-6020"]},
+            {"name": "AVG-4", "packages": ["vim"], "status": "Not affected", "severity": "High",
+             "type": "unknown", "fixed": None, "issues": []},
+        ]
+        got = vulns.arch_match(avgs, {"openssl": "3.0.1-1", "pam": "1.7-1", "vim": "9.1-1"})
+        self.assertEqual([(v.package, v.advisory, v.fixed) for v in got],
+                         [("openssl", "AVG-1", "3.0.2-1"), ("pam", "AVG-3", None)])
+        self.assertEqual(got[0].kind, "ejecutar código")
+        self.assertEqual(got[0].level, 2)
+
+    def test_debian(self):
+        data = {"zlib": {
+            "CVE-2026-1": {"releases": {"bookworm": {"status": "resolved", "urgency": "not yet assigned",
+                                                     "fixed_version": "1:1.2.13.dfsg-1+deb12u1"}}},
+            "CVE-2026-2": {"releases": {"bookworm": {"status": "open", "urgency": "low", "nodsa": "Minor"}}},
+            "CVE-2026-3": {"releases": {"bookworm": {"status": "open", "urgency": "unimportant"}}},
+            "CVE-2026-4": {"releases": {"bookworm": {"status": "resolved", "fixed_version": "0"}}},
+            "CVE-2026-5": {"releases": {"trixie": {"status": "open", "urgency": "high"}}}}}
+        dist = vulns.debian_distill(data, "bookworm")
+        self.assertEqual(sorted(r[0] for r in dist["zlib"]), ["CVE-2026-1", "CVE-2026-2"])
+        got, eol = vulns.debian_match(dist, {"zlib": ("1:1.2.13.dfsg-1", ["zlib1g"])})
+        fixed = [v for v in got if v.fixed]
+        self.assertEqual(fixed[0].package, "zlib (zlib1g)")
+        self.assertEqual(fixed[0].fixed, "1:1.2.13.dfsg-1+deb12u1")
+        self.assertTrue([v for v in got if not v.fixed][0].minor)
+        got, _ = vulns.debian_match(dist, {"zlib": ("1:1.2.13.dfsg-1+deb12u1", ["zlib1g"])})
+        self.assertFalse([v for v in got if v.fixed])
+
+    def test_apt(self):
+        text = ("Listing...\n"
+                "apt/focal-updates 2.0.11 amd64 [upgradable from: 2.0.10]\n"
+                "gpgv/focal-updates,focal-security 2.2.19-3ubuntu2.5 amd64 [upgradable from: 2.2.19-3ubuntu2.4]\n"
+                "libpam0g/oldstable-security 1.5.2-6+deb12u3 amd64 [upgradable from: 1.5.2-6+deb12u2]\n")
+        got = vulns.apt_security(text)
+        self.assertEqual([(v.package, v.installed, v.fixed) for v in got],
+                         [("gpgv", "2.2.19-3ubuntu2.4", "2.2.19-3ubuntu2.5"),
+                          ("libpam0g", "1.5.2-6+deb12u2", "1.5.2-6+deb12u3")])
+
+    def test_dnf(self):
+        dnf5 = json.dumps([{"name": "FEDORA-2026-6cdd6a8785", "type": "security", "severity": "Moderate",
+                            "nevra": "libcurl-8.21.0-12.fc45.x86_64", "buildtime": 1},
+                           {"name": "FEDORA-2026-x", "type": "bugfix", "severity": "None",
+                            "nevra": "foo-1-1.fc45.noarch"}])
+        got = vulns.dnf_parse(dnf5)
+        self.assertEqual([(v.package, v.fixed, v.level, v.advisory) for v in got],
+                         [("libcurl", "8.21.0-12.fc45", 1, "FEDORA-2026-6cdd6a8785")])
+        dnf4 = "FEDORA-2024-abc Important/Sec. openssl-libs-1:3.1.4-3.fc39.x86_64\n"
+        got = vulns.dnf_parse(dnf4)
+        self.assertEqual((got[0].package, got[0].level), ("openssl-libs", 2))
+
+    def test_zypper(self):
+        xml = """<?xml version='1.0'?><stream>
+<message type="warning">Repository 'x' metadata expired since 2026-07-10.</message>
+<update-status version="0.6"><update-list>
+<update kind="patch" name="openSUSE-Leap-16.0-1126" status="needed" category="recommended" severity="moderate"><summary>Recommended update for patterns-base</summary></update>
+<update kind="patch" name="openSUSE-Leap-16.0-1004" status="needed" category="security" severity="important"><summary>Security update for ncurses</summary><issue-list><issue type="cve" id="CVE-2025-69720"/><issue type="bugzilla" id="1"/></issue-list></update>
+</update-list></update-status></stream>"""
+        got, expired = vulns.zypper_parse(xml)
+        self.assertTrue(expired)
+        self.assertEqual([(v.package, v.level, v.ids) for v in got], [("ncurses", 2, ["CVE-2025-69720"])])
+
+    def test_findings_are_plain_language(self):
+        rep = vulns.Report(source="x", upgrade_cmd="sudo pacman -Syu", vulns=[
+            vulns.Vuln("openssl", "3.0.1-1", "3.0.2-1", 2, "ejecutar código", ["CVE-2024-1"], "AVG-1"),
+            vulns.Vuln("pam", "1.7-1", None, 1, "", ["CVE-2025-6020"], "AVG-3")])
+        f = audit.vuln_findings(rep)
+        self.assertEqual(f[0].severity, Severity.MEDIUM)
+        self.assertIn("sudo pacman -Syu", f[0].detail)
+        self.assertIn("ejecutar código", f[0].detail)
+        self.assertEqual(f[1].severity, Severity.INFO)
+        self.assertIn("pam (media, de 2025)", f[1].detail)
+        self.assertEqual(audit.vuln_findings(vulns.Report(error="x"))[0].severity, Severity.LOW)
 

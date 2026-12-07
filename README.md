@@ -15,7 +15,7 @@ adaptado a cómo funciona Linux:
 | Sigcheck + VirusTotal | **Analizar fichero → VirusTotal** | Consulta por SHA-256 (no envía el fichero) y, con confirmación, subida del fichero |
 | Ghidra (lo básico) | **Analizar fichero → Qué puede hacer / Código** | Traduce las funciones del sistema que usa un programa a frases («se conecta a la red», «carga módulos en el kernel»…), detecta UPX/cifrado; ensamblador por función (objdump) y pseudocódigo C con el decompilador de Ghidra si instalas `rizin` + `rz-ghidra` |
 | — | **Resumen** | Un botón «Analizar mi equipo» y un veredicto en una frase |
-| — | **Auditoría** | Cuentas con UID 0, SUID de root fuera de sitio, procesos ocultos (rootkits), kernel contaminado, cortafuegos, puertos expuestos, SSH, intentos de acceso fallidos, permisos de `/etc`, actualizaciones pendientes, integridad de los paquetes |
+| — | **Auditoría** | Cuentas con UID 0, SUID de root fuera de sitio, procesos ocultos (rootkits), kernel contaminado, cortafuegos, puertos expuestos, SSH, intentos de acceso fallidos, permisos de `/etc`, **fallos de seguridad conocidos en tus paquetes** (como arch-audit/debsecan, en Arch, Debian, Ubuntu, Fedora, openSUSE y Void), actualizaciones pendientes, integridad de los paquetes |
 
 ## Pensado para principiantes
 
@@ -79,7 +79,10 @@ interfaz. Los hilos solo emiten señales; nunca tocan widgets. Log en
 - **Vigilancia en segundo plano** con notificación cuando aparezca un puerto a la escucha o
   un elemento de arranque nuevo.
 - **Reglas YARA** sobre ficheros y sobre la memoria de un proceso.
-- Integrar **ClamAV**, **rkhunter** y **chkrootkit** si están instalados.
+- Integrar **ClamAV** si está instalado. rkhunter y chkrootkit no: buscan rootkits de hace
+  años y dan muchos falsos positivos; mejor traer a Atalaya sus comprobaciones útiles,
+  explicadas.
+- Avisar cuando la versión de la distribución ya no recibe parches (Ubuntu 20.04, Leap 15.6…).
 - Comprobar **extensiones del navegador**, `sudoers`, `/etc/hosts`, configuración DNS y
   certificados raíz añadidos.
 - Revisar **Flatpak/Snap** (permisos excesivos) y contenedores.

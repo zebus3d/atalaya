@@ -19,7 +19,7 @@ from pathlib import Path
 
 import psutil
 
-from . import pkgowner, ports, privileged
+from . import pkgowner, ports, privileged, vulns
 from .findings import AuditFinding, Severity
 from .paths import is_writable_exec_location
 
@@ -361,8 +361,14 @@ def check_updates() -> list[AuditFinding]:
     elif mgr == "dpkg":
         r = _run(["apt", "list", "--upgradable"], timeout=60)
         n = len([x for x in (r.stdout if r else "").splitlines() if "/" in x])
-    elif mgr == "rpm":
+    elif mgr == "rpm" and shutil.which("dnf"):
         r = _run(["dnf", "-q", "check-update"], timeout=120)
+        n = len([x for x in (r.stdout if r else "").splitlines() if x.strip()])
+    elif shutil.which("zypper"):
+        r = _run(["zypper", "--non-interactive", "--no-refresh", "list-updates"], timeout=120)
+        n = len([x for x in (r.stdout if r else "").splitlines() if x.startswith("v ")])
+    elif shutil.which("xbps-install"):
+        r = _run(["xbps-install", "-Mun"], timeout=120)
         n = len([x for x in (r.stdout if r else "").splitlines() if x.strip()])
     else:
         return []
@@ -371,6 +377,66 @@ def check_updates() -> list[AuditFinding]:
     sev = Severity.MEDIUM if n > 50 else Severity.LOW
     return [AuditFinding("updates", sev, f"{n} paquetes por actualizar",
                          "Muchas actualizaciones cierran fallos de seguridad. Actualiza pronto.")]
+
+
+def vuln_findings(rep: vulns.Report) -> list[AuditFinding]:
+    """Traduce el informe de fallos a hallazgos que se entienden sin saber qué es un CVE."""
+    if rep.error:
+        return [AuditFinding("vulns", Severity.LOW if rep.detail != "none" else Severity.INFO,
+                             "Fallos de seguridad: sin comprobar", rep.error)]
+    out = []
+    by_pkg: dict[str, list[vulns.Vuln]] = {}
+    for v in rep.fixable:
+        by_pkg.setdefault(v.package, []).append(v)
+    for pkg, vs in sorted(by_pkg.items(), key=lambda kv: (-max(v.level for v in kv[1]), kv[0])):
+        level = max(v.level for v in vs)
+        ids = sorted({i for v in vs for i in v.ids})
+        advs = sorted({v.advisory for v in vs if v.advisory})
+        n = len(ids) or len(advs) or 1
+        kinds = sorted({v.kind for v in vs if v.kind})
+        parts = [f"Gravedad {vulns.LEVEL_TEXT[level]}."]
+        if kinds:
+            parts.append("Un atacante podría " + "; ".join(kinds) + ".")
+        installed, fixed = vs[0].installed, max((v.fixed or "" for v in vs), key=len)
+        if fixed and fixed != "(parche)":
+            parts.append(f"Tienes {installed or 'una versión anterior'}; está arreglado en {fixed}.")
+        if rep.upgrade_cmd:
+            parts.append(f"Se arregla actualizando: {rep.upgrade_cmd}")
+        refs = advs[:2] + ids[:4]
+        if refs:
+            parts.append("(" + ", ".join(refs) + (", …" if len(ids) > 4 else "") + ")")
+        title = vs[0].title or f"{pkg}: {n} fallo{'s' if n > 1 else ''} de seguridad con arreglo"
+        out.append(AuditFinding("vulns", Severity.MEDIUM if level >= 2 else Severity.LOW,
+                                title, " ".join(parts)))
+    unfixed = rep.unfixed
+    if unfixed:
+        pkgs: dict[str, tuple[int, int | None]] = {}
+        for v in unfixed:
+            lvl, year = pkgs.get(v.package, (0, None))
+            y = vulns.cve_year(v.ids)
+            pkgs[v.package] = (max(lvl, v.level), min(filter(None, (year, y)), default=None))
+        top = sorted(pkgs.items(), key=lambda kv: (-kv[1][0], kv[0]))[:8]
+        listed = ", ".join(f"{p} ({vulns.LEVEL_TEXT[lv]}{f', de {y}' if y else ''})"
+                           for p, (lv, y) in top)
+        out.append(AuditFinding(
+            "vulns", Severity.INFO,
+            f"{len(pkgs)} paquete{'s' if len(pkgs) > 1 else ''} con fallos conocidos sin arreglo publicado",
+            f"No puedes hacer nada salvo mantener el sistema al día: aún no hay versión "
+            f"corregida. {listed}{' y más' if len(pkgs) > 8 else ''}. "
+            + " ".join(rep.notes)))
+    elif rep.notes:
+        out.append(AuditFinding("vulns", Severity.INFO, "Sobre los fallos de seguridad",
+                                " ".join(rep.notes)))
+    if not rep.fixable and rep.detail != "updates":
+        out.insert(0, AuditFinding("vulns", Severity.INFO,
+                                   "Ningún fallo de seguridad con arreglo pendiente",
+                                   f"Todo lo que tiene arreglo ya lo tienes instalado. "
+                                   f"Fuente: {rep.source}."))
+    return out
+
+
+def check_vulns() -> list[AuditFinding]:
+    return vuln_findings(vulns.check())
 
 
 def check_package_integrity() -> list[AuditFinding]:
@@ -439,6 +505,9 @@ CHECKS: list[Check] = [
           help="Programas que se ejecutan como root aunque los lance un usuario."),
     Check("hidden", "Procesos ocultos (rootkits)", check_hidden_processes,
           help="Procesos que el kernel conoce pero se esconden del listado."),
+    Check("vulns", "Fallos de seguridad conocidos", check_vulns,
+          help="Programas instalados con fallos de seguridad publicados por tu distribución\n"
+               "(como arch-audit o debsecan). Descarga la lista; no envía qué tienes."),
     Check("updates", "Actualizaciones pendientes", check_updates,
           help="Un sistema sin actualizar es la puerta de entrada más común."),
     Check("integrity", "Integridad de los paquetes", check_package_integrity, slow=True,
