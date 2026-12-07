@@ -22,7 +22,7 @@ class ProcessesPage(ListPage):
     HELP = ("Todos los programas que se están ejecutando ahora mismo, colgados de quien los "
             "lanzó. Los que instaló tu distribución y no tienen nada raro están ocultos: "
             "desmarca «Ocultar lo legítimo conocido» para verlos todos.")
-    COLUMNS = ["Estado", "Proceso", "PID", "Usuario", "CPU %", "Memoria", "VRAM", "Qué es", "Ejecutable"]
+    COLUMNS = ["Riesgo", "Proceso", "PID", "Usuario", "CPU %", "Memoria", "VRAM", "Qué es", "Ejecutable"]
     AUTO_REFRESH_MS = 3000
 
     def __init__(self, main):

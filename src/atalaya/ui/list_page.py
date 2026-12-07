@@ -49,6 +49,9 @@ class ListPage(QWidget):
     TITLE = ""
     HELP = ""
     COLUMNS: list[str] = []
+    # Explicación de una cabecera al pasar el ratón (columna → texto)
+    HEADER_TIPS: dict[int, str] = {0: "Riesgo: si hay algo raro en esta fila. Casi todo sale «OK»;\n"
+                                      "lo que importa es lo que salga como Revisar, Sospechoso o Peligro."}
     STRETCH_COLUMN = -1
     AUTO_REFRESH_MS = 0        # 0 = sin auto-refresco
     HIDE_LEGIT_DEFAULT = True
@@ -105,6 +108,8 @@ class ListPage(QWidget):
 
         self.model = QStandardItemModel(0, len(self.COLUMNS))
         self.model.setHorizontalHeaderLabels(self.COLUMNS)
+        for col, tip in self.HEADER_TIPS.items():
+            self.model.setHeaderData(col, Qt.Horizontal, tip, Qt.ToolTipRole)
         self.proxy = FilterProxy(self)
         self.proxy.setSourceModel(self.model)
         self.proxy.hide_legit = self.HIDE_LEGIT_DEFAULT

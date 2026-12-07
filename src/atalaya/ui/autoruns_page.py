@@ -18,7 +18,7 @@ class AutorunsPage(ListPage):
             "abrir una terminal o a horas programadas. Es donde el malware se instala para "
             "sobrevivir a un reinicio. Por defecto se ocultan los servicios oficiales de tu "
             "distribución.")
-    COLUMNS = ["Estado", "Nombre", "Qué es", "Qué ejecuta", "Dónde está definido"]
+    COLUMNS = ["Riesgo", "Nombre", "Qué es", "Qué ejecuta", "Dónde está definido"]
 
     def __init__(self, main):
         super().__init__(main)
