@@ -5,9 +5,10 @@ import os
 import stat
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
-from atalaya.services import autoruns, describe, gpu, network, ports, processes, strings, trust, virustotal
+from atalaya.services import autoruns, control, describe, gpu, network, ports, processes, strings, trust, virustotal
 from atalaya.services.findings import Flag, Severity
 
 
@@ -274,4 +275,63 @@ class Gpu(unittest.TestCase):
             Used GPU Memory               : Not available in WDDM driver model
 """
         self.assertEqual(gpu.parse_nvidia_pids(text), {1490: 14 * 1024 * 1024})
+
+
+class Control(unittest.TestCase):
+    def test_scope(self):
+        self.assertEqual(control.systemd_scope("systemd (sistema) · multi-user.target"), "system")
+        self.assertEqual(control.systemd_scope("systemd (usuario) · default.target"), "user")
+        self.assertEqual(control.systemd_scope("systemd (usuario, global) · default.target"), "global")
+        self.assertIsNone(control.systemd_scope("cron"))
+
+    def test_commands(self):
+        self.assertEqual(control.systemd_command("foo.service", "system", "disable-now"),
+                         ["systemctl", "disable", "--now", "--", "foo.service"])
+        self.assertEqual(control.systemd_command("foo.service", "user", "stop"),
+                         ["systemctl", "--user", "stop", "--", "foo.service"])
+        self.assertEqual(control.systemd_command("foo.service", "global", "disable")[:3],
+                         ["pkexec", "systemctl", "--global"])
+        with self.assertRaises(ValueError):
+            control.systemd_command("foo; rm -rf ~", "system", "stop")
+        with self.assertRaises(ValueError):
+            control.systemd_command("--now", "system", "stop")
+
+    def test_xdg_user_file_toggles_hidden(self):
+        with tempfile.TemporaryDirectory() as d:
+            udir = Path(d) / "autostart"
+            udir.mkdir()
+            f = udir / "app.desktop"
+            f.write_text("[Desktop Entry]\nName=App\nExec=app\n[Desktop Action x]\nExec=y\n")
+            self.assertTrue(control.xdg_set_enabled(str(f), False, udir).ok)
+            text = f.read_text()
+            self.assertIn("Hidden=true", text)
+            self.assertLess(text.index("Hidden=true"), text.index("[Desktop Action x]"))
+            self.assertTrue(control.xdg_set_enabled(str(f), True, udir).ok)
+            self.assertIn("Hidden=false", f.read_text())
+            self.assertNotIn("Hidden=true", f.read_text())
+
+    def test_xdg_system_file_gets_override(self):
+        with tempfile.TemporaryDirectory() as d:
+            sysdir, udir = Path(d) / "etc", Path(d) / "autostart"
+            sysdir.mkdir()
+            src = sysdir / "app.desktop"
+            src.write_text("[Desktop Entry]\nName=App\nExec=app\n")
+            self.assertTrue(control.xdg_set_enabled(str(src), False, udir).ok)
+            override = udir / "app.desktop"
+            self.assertIn("Hidden=true", override.read_text())
+            self.assertEqual(src.read_text(), "[Desktop Entry]\nName=App\nExec=app\n")
+            self.assertTrue(control.xdg_set_enabled(str(src), True, udir).ok)
+            self.assertFalse(override.exists())
+
+    def test_xdg_never_deletes_users_own_override(self):
+        with tempfile.TemporaryDirectory() as d:
+            sysdir, udir = Path(d) / "etc", Path(d) / "autostart"
+            sysdir.mkdir()
+            udir.mkdir()
+            src = sysdir / "app.desktop"
+            src.write_text("[Desktop Entry]\nExec=app\n")
+            (udir / "app.desktop").write_text("[Desktop Entry]\nExec=mine\n")
+            control.xdg_set_enabled(str(src), True, udir)
+            self.assertTrue((udir / "app.desktop").exists())
+            self.assertFalse(control.xdg_set_enabled(str(src), False, udir).ok)
 

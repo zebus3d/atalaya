@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QModelIndex
-from PySide6.QtWidgets import QMenu
+from PySide6.QtWidgets import QMenu, QMessageBox
 
-from ..services import autoruns, describe, trust
+from ..services import autoruns, control, describe, trust
 from ..services.findings import worst
 from . import common, theme
 from .list_page import ListPage, copy_text, search_web
@@ -110,8 +110,12 @@ class AutorunsPage(ListPage):
         html.append(f"<p><b>Origen:</b> {origin}</p>")
         html.append(f"<p><b>Qué ejecuta:</b> <code>{esc(e.command or '-')}</code></p>")
         html.append(f"<p><b>Definido en:</b> {esc(e.location or '-')}</p>")
-        html.append(f"<p style='color:{theme.MUTED}'>Atalaya no modifica nada. Para desactivarlo: "
-                    + esc(_how_to_disable(e)) + "</p>")
+        if control.systemd_scope(e.category) or e.category.startswith("Autostart"):
+            html.append(f"<p style='color:{theme.MUTED}'>Para detenerlo o que no arranque más: "
+                        "clic derecho en la fila. Equivale a: " + esc(_how_to_disable(e)) + "</p>")
+        else:
+            html.append(f"<p style='color:{theme.MUTED}'>Para desactivarlo: "
+                        + esc(_how_to_disable(e)) + "</p>")
         return "".join(html)
 
     def on_link(self, action: str, arg: str) -> None:
@@ -129,6 +133,60 @@ class AutorunsPage(ListPage):
                            lambda: self.main.analyze_file(exe))
         menu.addAction("Buscar en internet qué es", lambda: search_web(e.name))
         menu.addAction("Copiar lo que ejecuta", lambda: copy_text(e.command))
+        scope = control.systemd_scope(e.category)
+        if scope:
+            menu.addSeparator()
+            menu.addAction("Detener ahora", lambda: self._systemd(e, scope, "stop"))
+            menu.addAction("No arrancar más", lambda: self._systemd(e, scope, "disable"))
+            menu.addAction("Detener y no arrancar más", lambda: self._systemd(e, scope, "disable-now"))
+            menu.addAction("Volver a activar al arrancar", lambda: self._systemd(e, scope, "enable"))
+        elif e.category.startswith("Autostart") and e.location.endswith(".desktop"):
+            menu.addSeparator()
+            if e.enabled:
+                menu.addAction("No arrancar más al iniciar sesión", lambda: self._xdg(e, False))
+            else:
+                menu.addAction("Volver a arrancar al iniciar sesión", lambda: self._xdg(e, True))
+
+    # --- acciones que cambian el sistema (siempre con confirmación) -------------------
+    def _confirm(self, question: str, e: autoruns.AutorunEntry) -> bool:
+        warn = ""
+        if e.verified:
+            warn = ("\n\nEs un elemento oficial de tu distribución: si no sabes para qué sirve, "
+                    "mejor no lo toques. Se puede deshacer con «Volver a activar».")
+        return QMessageBox.question(self, "Atalaya", question + warn) == QMessageBox.Yes
+
+    def _systemd(self, e: autoruns.AutorunEntry, scope: str, verb: str) -> None:
+        text = {"stop": f"¿Detener «{e.name}» ahora?\n\nVolverá a arrancar en el próximo inicio "
+                        "si sigue activado.",
+                "disable": f"¿Hacer que «{e.name}» no arranque más solo?\n\nSi está en marcha, "
+                           "sigue hasta que lo detengas o reinicies.",
+                "disable-now": f"¿Detener «{e.name}» y hacer que no arranque más solo?",
+                "enable": f"¿Volver a activar «{e.name}» para que arranque solo?"}[verb]
+        if scope != "user":
+            text += "\n\nEs del sistema: se te pedirá la contraseña de administrador."
+        if verb != "enable" and not self._confirm(text, e):
+            return
+        if verb == "enable" and QMessageBox.question(self, "Atalaya", text) != QMessageBox.Yes:
+            return
+        self._run(lambda _p: control.systemd(e.name, scope, verb))
+
+    def _xdg(self, e: autoruns.AutorunEntry, enabled: bool) -> None:
+        if not enabled and not self._confirm(
+                f"¿Hacer que «{e.name}» no se abra más al iniciar sesión?", e):
+            return
+        self._run(lambda _p: control.xdg_set_enabled(e.location, enabled))
+
+    def _run(self, work) -> None:
+        self.status.setText("Aplicando el cambio…")
+
+        def done(res: control.Result) -> None:
+            if res.ok:
+                QMessageBox.information(self, "Atalaya", res.message)
+            else:
+                QMessageBox.warning(self, "Atalaya", f"No se pudo hacer:\n\n{res.message}")
+            self.refresh()
+
+        run_task(work, done, lambda msg: QMessageBox.warning(self, "Atalaya", msg))
 
 
 def _how_to_disable(e: autoruns.AutorunEntry) -> str:

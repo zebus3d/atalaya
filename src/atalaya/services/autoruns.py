@@ -1,6 +1,7 @@
 """Persistencia (el «Autoruns» de Atalaya): todo lo que arranca solo en Linux.
 
-Cada escáner devuelve `AutorunEntry`. Solo se LEE: ni se desactiva ni se borra nada.
+Cada escáner devuelve `AutorunEntry`. Aquí solo se LEE; desactivar o detener algo, a
+petición del usuario, está en `control.py`.
 Lo que no se puede leer sin root (cron de otros usuarios, /root, sudoers.d) se apunta
 en `Scan.denied` para que la interfaz lo diga, en vez de callarlo.
 """

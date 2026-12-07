@@ -8,7 +8,7 @@ adaptado a cómo funciona Linux:
 
 | En Windows | En Atalaya | Qué hace |
 |---|---|---|
-| Process Explorer | **Procesos** | Árbol de procesos con CPU/memoria (estilo htop), qué es cada uno, avisos, detalles (ficheros abiertos, librerías, conexiones), pausar/cerrar |
+| Process Explorer | **Procesos** | Árbol de procesos con CPU, memoria y VRAM (estilo htop), qué es cada uno, avisos, detalles (ficheros abiertos, librerías, conexiones), pausar/cerrar (también los de root, con contraseña) |
 | TCPView | **Red** | Conexiones y puertos en vivo, filtro exacto por puerto (`netstat -tunap \| grep`), DNS inverso, resalta las nuevas |
 | Autoruns | **Autoarranque** | systemd, autostart del escritorio, cron, ficheros de la shell, `ld.so.preload`, módulos del kernel, udev, PAM, hooks de pacman/APT, NetworkManager, init.d, claves SSH |
 | Strings | **Analizar fichero → Cadenas** | Texto ASCII y UTF-16 de un binario, con las «interesantes» marcadas (URLs, IPs, órdenes de shell, credenciales, minería…) |
@@ -28,8 +28,10 @@ adaptado a cómo funciona Linux:
   Autoruns. Lo marcado como Peligro no se oculta nunca.
 - **Lista de confianza**: clic derecho → «Confiar en esto» para ocultar lo tuyo que ya conoces.
   Si cambia lo que ejecuta, vuelve a aparecer.
-- Atalaya **no modifica nada** del sistema (salvo cerrar o pausar un proceso cuando se lo pides).
-  Para desactivar algo te dice la orden exacta.
+- Atalaya **no modifica nada por su cuenta**. Solo si se lo pides con el clic derecho
+  (y tras confirmarlo): cerrar o pausar un proceso, detener o desactivar un servicio de
+  systemd, y quitar un programa del arranque del escritorio. Todo se deshace con «Volver a
+  activar». Para lo demás (cron, shell, módulos) te dice la orden exacta.
 
 ## Uso
 
@@ -78,7 +80,6 @@ interfaz. Los hilos solo emiten señales; nunca tocan widgets. Log en
   un elemento de arranque nuevo.
 - **Reglas YARA** sobre ficheros y sobre la memoria de un proceso.
 - Integrar **ClamAV**, **rkhunter** y **chkrootkit** si están instalados.
-- Desactivar elementos de autoarranque del usuario desde la interfaz (con copia para deshacer).
 - Comprobar **extensiones del navegador**, `sudoers`, `/etc/hosts`, configuración DNS y
   certificados raíz añadidos.
 - Revisar **Flatpak/Snap** (permisos excesivos) y contenedores.

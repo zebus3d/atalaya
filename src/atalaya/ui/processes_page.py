@@ -7,9 +7,10 @@ import getpass
 import signal
 
 import psutil
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QLabel, QMenu, QMessageBox, QProgressBar
 
-from ..services import privileged, processes, trust
+from ..services import control, privileged, processes, trust
 from ..services.findings import Severity
 from . import common, theme
 from .list_page import ListPage, copy_text, search_web
@@ -57,6 +58,10 @@ class ProcessesPage(ListPage):
         meters.addWidget(self.load_label)
         self.layout().insertLayout(2, meters)
         psutil.cpu_percent(None)  # la primera lectura siempre da 0
+        # Supr cierra el proceso seleccionado (con confirmación), como en el Monitor del sistema.
+        close = QShortcut(QKeySequence.Delete, self.view)
+        close.activated.connect(lambda: (p := self.current_obj()) is not None and not p.kernel_thread
+                                and self._signal(p, signal.SIGTERM))
 
     def _set_predicate(self, fn) -> None:
         self.proxy.predicate = fn
@@ -224,8 +229,8 @@ class ProcessesPage(ListPage):
         menu.addSeparator()
         menu.addAction("Pausar", lambda: self._signal(p, signal.SIGSTOP, ask=False))
         menu.addAction("Reanudar", lambda: self._signal(p, signal.SIGCONT, ask=False))
-        menu.addAction("Cerrar", lambda: self._signal(p, signal.SIGTERM))
-        menu.addAction("Forzar el cierre", lambda: self._signal(p, signal.SIGKILL))
+        menu.addAction("Cerrar\tSupr", lambda: self._signal(p, signal.SIGTERM))
+        menu.addAction("Forzar el cierre (si no responde)", lambda: self._signal(p, signal.SIGKILL))
 
     def _signal(self, p: processes.ProcInfo, sig: signal.Signals, ask: bool = True) -> None:
         if ask:
@@ -240,8 +245,18 @@ class ProcessesPage(ListPage):
         try:
             processes.send(p.pid, sig)
         except PermissionError:
-            QMessageBox.warning(self, "Atalaya", "No tienes permiso: este proceso es de otro "
-                                "usuario o de root.")
+            res = QMessageBox.question(
+                self, "Atalaya",
+                f"«{p.name}» es de otro usuario ({p.user}). Para hacerlo hace falta la "
+                "contraseña de administrador.\n\n¿Pedirla ahora?")
+            if res == QMessageBox.Yes:
+                def done(r: control.Result) -> None:
+                    if not r.ok:
+                        QMessageBox.warning(self, "Atalaya", r.message)
+                    self.refresh(quiet=True)
+                run_task(lambda _p: control.signal_as_admin(p.pid, int(sig)), done,
+                         lambda msg: QMessageBox.warning(self, "Atalaya", msg))
+            return
         except ProcessLookupError:
             QMessageBox.information(self, "Atalaya", "El proceso ya no existe.")
         self.refresh(quiet=True)

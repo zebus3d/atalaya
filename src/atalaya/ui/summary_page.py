@@ -95,7 +95,8 @@ class SummaryPage(QWidget):
         outer.addWidget(common.page_header(
             "Resumen",
             "Revisa tu equipo en busca de programas, conexiones y configuraciones sospechosas. "
-            "No cambia nada: solo mira y te explica lo que encuentra."))
+            "No cambia nada por su cuenta: solo mira, te explica lo que encuentra y, si tú "
+            "lo pides con el clic derecho, detiene o desactiva lo que elijas."))
 
         hero = QFrame()
         hero.setFrameShape(QFrame.StyledPanel)
