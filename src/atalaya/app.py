@@ -27,6 +27,18 @@ def _excepthook(exc_type, exc, tb) -> None:
         pass
 
 
+def _icon():
+    """El icono del tema si está instalado (install.sh); si no, el SVG del repo."""
+    from pathlib import Path
+
+    from PySide6.QtGui import QIcon
+    icon = QIcon.fromTheme("atalaya")
+    if icon.isNull():
+        svg = Path(__file__).resolve().parents[2] / "data" / "atalaya.svg"
+        icon = QIcon(str(svg))
+    return icon
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="atalaya", description="Auditoría de seguridad para Linux")
     parser.add_argument("--version", action="version", version=f"Atalaya {__version__}")
@@ -47,6 +59,7 @@ def main(argv: list[str] | None = None) -> int:
     app.setApplicationName("Atalaya")
     app.setDesktopFileName("atalaya")
     app.setStyle("Fusion")
+    app.setWindowIcon(_icon())
     app.setStyleSheet(theme.build_qss())
     win = MainWindow()
     win.show()

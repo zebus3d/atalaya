@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Atalaya
+GenericName=Auditoría de seguridad
+GenericName[en]=Security audit
+Comment=Revisa procesos, red y autoarranque en busca de actividad sospechosa
+Comment[en]=Check processes, network and autostart for suspicious activity
+Exec=@RUN@
+Icon=atalaya
+Terminal=false
+Categories=System;Security;Monitor;Qt;
+Keywords=seguridad;malware;virus;procesos;red;puertos;autoruns;tcpview;virustotal;rootkit;security;
+StartupWMClass=atalaya
+StartupNotify=true

@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1d2b4f"/>
+      <stop offset="1" stop-color="#0d1220"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="128" cy="78" r="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffd76a" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#ffd76a" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="beamL" x1="1" y1="0" x2="0" y2="0">
+      <stop offset="0" stop-color="#ffe08a" stop-opacity="0.85"/>
+      <stop offset="1" stop-color="#ffe08a" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="beamR" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#ffe08a" stop-opacity="0.85"/>
+      <stop offset="1" stop-color="#ffe08a" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="tower" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#e9edf5"/>
+      <stop offset="0.5" stop-color="#c9d1e0"/>
+      <stop offset="1" stop-color="#8f9ab0"/>
+    </linearGradient>
+    <linearGradient id="roof" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#6fa0ff"/>
+      <stop offset="1" stop-color="#3b6fe0"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="12" y="12" width="232" height="232" rx="52" fill="url(#bg)"/>
+  <g>
+    <!-- estrellas -->
+    <g fill="#ffffff" opacity="0.7">
+      <circle cx="48" cy="44" r="2"/><circle cx="206" cy="40" r="1.6"/>
+      <circle cx="220" cy="120" r="1.4"/><circle cx="36" cy="126" r="1.4"/>
+      <circle cx="80" cy="30" r="1.2"/>
+    </g>
+    <rect x="12" y="12" width="232" height="232" rx="52" fill="url(#glow)"/>
+    <!-- haces de luz -->
+    <path d="M128 80 L14 66 L14 116 Z" fill="url(#beamL)"/>
+    <path d="M128 80 L242 66 L242 116 Z" fill="url(#beamR)"/>
+    <!-- colina -->
+    <path d="M12 190 Q128 158 244 190 L244 192 A52 52 0 0 1 192 244 L64 244 A52 52 0 0 1 12 192 Z" fill="#141c30"/>
+    <!-- torre -->
+    <path d="M104 214 L114 112 L142 112 L152 214 Z" fill="url(#tower)"/>
+    <rect x="98" y="204" width="60" height="12" rx="3" fill="#aab4c7"/>
+    <!-- franjas -->
+    <path d="M110.6 146 L145.4 146 L146.6 158 L109.4 158 Z" fill="#3b6fe0"/>
+    <path d="M107.4 178 L148.6 178 L149.8 190 L106.2 190 Z" fill="#3b6fe0"/>
+    <!-- puerta -->
+    <path d="M122 214 L122 200 Q128 193 134 200 L134 214 Z" fill="#1d2b4f"/>
+    <!-- balcón -->
+    <rect x="102" y="104" width="52" height="10" rx="3" fill="#d6dce8"/>
+    <!-- linterna -->
+    <rect x="112" y="68" width="32" height="36" rx="5" fill="#2a3552"/>
+    <rect x="116" y="72" width="24" height="28" rx="3" fill="#ffd76a"/>
+    <circle cx="128" cy="86" r="7" fill="#fff6d6"/>
+    <!-- tejado -->
+    <path d="M104 70 L128 42 L152 70 Z" fill="url(#roof)"/>
+    <circle cx="128" cy="40" r="4" fill="#6fa0ff"/>
+  </g>
+  <rect x="12.5" y="12.5" width="231" height="231" rx="51.5" fill="none" stroke="#ffffff" stroke-opacity="0.08"/>
+</svg>
