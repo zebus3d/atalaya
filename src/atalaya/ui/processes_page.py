@@ -39,6 +39,8 @@ class ProcessesPage(ListPage):
         self.mine.toggled.connect(lambda on: self._set_predicate((lambda p: p.user == me) if on else None))
         bar.insertWidget(4, self.mine)
         self._last: list[processes.ProcInfo] = []
+        # El triángulo del árbol va en «Proceso», no en «Estado».
+        self.view.setTreePosition(1)
 
         # Medidores al estilo htop/btop: CPU y memoria de todo el equipo.
         meters = QHBoxLayout()

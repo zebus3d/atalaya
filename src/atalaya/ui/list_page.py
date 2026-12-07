@@ -121,6 +121,11 @@ class ListPage(QWidget):
         self.view.customContextMenuRequested.connect(self._context_menu)
         self.view.selectionModel().currentRowChanged.connect(self._on_current)
         self.view.doubleClicked.connect(lambda _i: self.on_activate(self.current_obj()))
+        # Ramas que el usuario ha cerrado: siguen cerradas aunque la lista se reconstruya.
+        self._collapsed: set = set()
+        self._restoring = False
+        self.view.collapsed.connect(lambda i: self._track_branch(i, False))
+        self.view.expanded.connect(lambda i: self._track_branch(i, True))
         self.view.sortByColumn(0, Qt.DescendingOrder)  # lo grave, arriba
         header = self.view.header()
         header.setSectionResizeMode(QHeaderView.Interactive)
@@ -210,8 +215,35 @@ class ListPage(QWidget):
         self.after_filter()
 
     def after_filter(self) -> None:
-        self.view.expandAll()
+        self._restoring = True
+        try:
+            self.view.expandAll()
+            self._collapse_remembered()
+        finally:
+            self._restoring = False
         self.update_status()
+
+    def _branch_identity(self, idx: QModelIndex) -> Any:
+        idx = idx.siblingAtColumn(0)
+        obj = idx.data(common.DATA_ROLE)
+        return self.obj_identity(obj) if obj is not None else ("grupo", idx.data())
+
+    def _track_branch(self, idx: QModelIndex, expanded: bool) -> None:
+        if self._restoring:
+            return
+        (self._collapsed.discard if expanded else self._collapsed.add)(self._branch_identity(idx))
+
+    def _collapse_remembered(self, parent: QModelIndex = QModelIndex()) -> None:
+        if not self._collapsed:
+            return
+        for r in range(self.proxy.rowCount(parent)):
+            idx = self.proxy.index(r, 0, parent)
+            if not self.proxy.hasChildren(idx):
+                continue
+            if self._branch_identity(idx) in self._collapsed:
+                self.view.collapse(idx)
+            else:
+                self._collapse_remembered(idx)
 
     def update_status(self) -> None:
         total = self._count(self.model)

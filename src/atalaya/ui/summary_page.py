@@ -10,7 +10,7 @@ import time
 from dataclasses import dataclass
 
 from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtGui import QFont, QIcon
+from PySide6.QtGui import QColor, QFont, QIcon, QPalette
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton,
                                QScrollArea, QVBoxLayout, QWidget)
 
@@ -20,6 +20,9 @@ from . import common, theme
 from .workers import run_task
 
 MAX_CARDS = 60
+
+
+ACCENT_BLUE = "#2b6cb0"
 
 
 @dataclass
@@ -119,6 +122,7 @@ class SummaryPage(QWidget):
         self.go.setIconSize(QSize(22, 22))
         self.go.setMinimumHeight(44)
         self.go.setDefault(True)
+        self._paint_accent()
         self.go.setCursor(Qt.PointingHandCursor)
         self.go.setToolTip("Revisa procesos, red, autoarranque y configuración de seguridad.")
         self.go.clicked.connect(self.start)
@@ -145,10 +149,22 @@ class SummaryPage(QWidget):
         self.list_host = QWidget()
         self.list_lay = QVBoxLayout(self.list_host)
         self.list_lay.setContentsMargins(0, 0, 6, 0)
-        self.list_lay.setSpacing(8)
+        self.list_lay.setSpacing(0)
         self.list_lay.addStretch(1)
         self.scroll.setWidget(self.list_host)
         outer.addWidget(self.scroll, 1)
+
+    def _paint_accent(self) -> None:
+        """Botón principal en azul con texto blanco (5,4:1).
+
+        Por paleta y no por QSS, para que Breeze lo siga dibujando con su forma nativa.
+        Desactivado (mientras analiza) conserva el aspecto gris del tema.
+        """
+        pal = self.go.palette()
+        for group in (QPalette.Active, QPalette.Inactive):
+            pal.setColor(group, QPalette.Button, QColor(ACCENT_BLUE))
+            pal.setColor(group, QPalette.ButtonText, QColor("#ffffff"))
+        self.go.setPalette(pal)
 
     def start(self) -> None:
         self.go.setEnabled(False)
@@ -209,13 +225,14 @@ class SummaryPage(QWidget):
         card = QFrame()
         card.setFrameShape(QFrame.StyledPanel)
         lay = QHBoxLayout(card)
-        lay.setContentsMargins(14, 10, 14, 10)
+        lay.setContentsMargins(14, 5, 14, 5)
         dot = QLabel(f"● {theme.SEVERITY_TEXT[item.severity]}")
         dot.setStyleSheet(f"color: {theme.SEVERITY_COLOR[item.severity]}; font-weight: 600;")
         dot.setFixedWidth(110)
         dot.setToolTip(theme.SEVERITY_HELP[item.severity])
         lay.addWidget(dot, 0, Qt.AlignTop)
         text = QVBoxLayout()
+        text.setSpacing(1)
         t = QLabel(common.escape(item.title))
         t.setObjectName("CardTitle")
         t.setWordWrap(True)
