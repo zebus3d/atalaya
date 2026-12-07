@@ -11,6 +11,8 @@ los suyos. Solo añade dos cosas:
 
 from __future__ import annotations
 
+import weakref
+
 from PySide6.QtGui import QColor, QGuiApplication, QPalette
 
 from ..services.findings import Severity
@@ -57,6 +59,7 @@ DARK = True
 SEVERITY_COLOR: dict[Severity, str] = dict(SEVERITY_DARK)
 CODE: dict[str, str] = dict(CODE_DARK)
 MUTED = "#a7aebb"
+ALT_ROW = "#262626"  # fondo de las filas alternas (init lo calcula del tema)
 CODE_COMMENT = MUTED
 FONT_BASE_PT = 10.0
 
@@ -88,18 +91,44 @@ def muted_for(text: str, base: str) -> str:
     return color
 
 
+def alt_row_for(base: str, dark: bool) -> str:
+    """Fila alterna: el fondo apenas aclarado (oscuro) u oscurecido (claro). El AlternateBase
+    de Breeze salta demasiado (#1e1e1e → #373737) y las listas parecen una cebra."""
+    return blend("#ffffff", base, 0.04) if dark else blend("#000000", base, 0.035)
+
+
+_STRIPED: "weakref.WeakSet" = weakref.WeakSet()
+
+
+def alternate_rows(view) -> None:
+    """Filas alternas en una lista o tabla, con el gris suave de Atalaya (y si cambia el tema)."""
+    view.setAlternatingRowColors(True)
+    _STRIPED.add(view)
+    _paint_alt(view)
+
+
+def _paint_alt(view) -> None:
+    # Solo se fija AlternateBase: el resto de la paleta sigue heredándose del escritorio.
+    pal = view.palette()
+    pal.setColor(QPalette.AlternateBase, QColor(ALT_ROW))
+    view.setPalette(pal)
+
+
 def init(app: QGuiApplication) -> None:
     """Lee la paleta del escritorio y ajusta colores y tamaños."""
-    global DARK, SEVERITY_COLOR, CODE, MUTED, CODE_COMMENT, FONT_BASE_PT
+    global DARK, SEVERITY_COLOR, CODE, MUTED, CODE_COMMENT, FONT_BASE_PT, ALT_ROW
     pal = app.palette()
     base = pal.color(QPalette.Base).name()
     text = pal.color(QPalette.Text).name()
     DARK = luminance(pal.color(QPalette.Window).name()) < 0.18
     SEVERITY_COLOR = dict(SEVERITY_DARK if DARK else SEVERITY_LIGHT)
     CODE = dict(CODE_DARK if DARK else CODE_LIGHT)
-    MUTED = muted_for(text, base)
+    ALT_ROW = alt_row_for(base, DARK)
+    MUTED = muted_for(text, ALT_ROW)  # ≥ 4,5:1 también sobre la fila alterna
     CODE_COMMENT = MUTED
     FONT_BASE_PT = app.font().pointSizeF() if app.font().pointSizeF() > 0 else 10.0
+    for view in list(_STRIPED):
+        _paint_alt(view)
 
 
 def severity_qcolor(sev: Severity, alpha: int = 255) -> QColor:

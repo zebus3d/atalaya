@@ -150,7 +150,7 @@ class FilePage(QWidget):
         self.str_proxy.setSourceModel(self.str_model)
         self.str_view = QTableView()
         self.str_view.setModel(self.str_proxy)
-        self.str_view.setAlternatingRowColors(True)
+        theme.alternate_rows(self.str_view)
         self.str_view.verticalHeader().setVisible(False)
         self.str_view.horizontalHeader().setStretchLastSection(True)
         self.str_view.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)

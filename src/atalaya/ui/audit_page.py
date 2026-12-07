@@ -47,7 +47,7 @@ class AuditPage(QWidget):
         self.model.setHorizontalHeaderLabels(["Comprobación", "Resultado"])
         self.view = QTreeView()
         self.view.setModel(self.model)
-        self.view.setAlternatingRowColors(True)
+        theme.alternate_rows(self.view)
         self.view.setEditTriggers(QTreeView.NoEditTriggers)
         self.view.header().setSectionResizeMode(0, QHeaderView.Interactive)
         self.view.header().setStretchLastSection(True)

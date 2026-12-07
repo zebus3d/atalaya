@@ -147,12 +147,21 @@ class SummaryPage(QWidget):
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.list_host = QWidget()
+        self.list_host.setAutoFillBackground(True)
         self.list_lay = QVBoxLayout(self.list_host)
-        self.list_lay.setContentsMargins(0, 0, 6, 0)
+        self.list_lay.setContentsMargins(0, 0, 0, 0)
         self.list_lay.setSpacing(0)
         self.list_lay.addStretch(1)
         self.scroll.setWidget(self.list_host)
         outer.addWidget(self.scroll, 1)
+        self._rows: list[QFrame] = []
+        self.restyle()
+
+    def restyle(self) -> None:
+        """Fondo de lista y filas alternas, como las tablas de las demás pestañas."""
+        _fill(self.list_host, QPalette.Base)
+        for i, row in enumerate(self._rows):
+            _fill(row, QPalette.Base if i % 2 == 0 else None)
 
     def _paint_accent(self) -> None:
         """Botón principal en azul con texto blanco (5,4:1).
@@ -180,6 +189,7 @@ class SummaryPage(QWidget):
         self.sub.setText(msg)
 
     def _clear(self) -> None:
+        self._rows.clear()
         while self.list_lay.count() > 1:
             w = self.list_lay.takeAt(0).widget()
             if w:
@@ -215,7 +225,10 @@ class SummaryPage(QWidget):
                     "desbloquea el modo administrador (arriba) para revisarlo todo.")
         self.sub.setText(sub)
         for item in r.items[:MAX_CARDS]:
-            self.list_lay.insertWidget(self.list_lay.count() - 1, self._card(item))
+            card = self._card(item)
+            self._rows.append(card)
+            self.list_lay.insertWidget(self.list_lay.count() - 1, card)
+        self.restyle()
         if len(r.items) > MAX_CARDS:
             more = QLabel(f"… y {len(r.items) - MAX_CARDS} más en sus pestañas.")
             more.setObjectName("Muted")
@@ -223,9 +236,9 @@ class SummaryPage(QWidget):
 
     def _card(self, item: Item) -> QFrame:
         card = QFrame()
-        card.setFrameShape(QFrame.StyledPanel)
+        card.setAutoFillBackground(True)
         lay = QHBoxLayout(card)
-        lay.setContentsMargins(14, 5, 14, 5)
+        lay.setContentsMargins(14, 6, 14, 6)
         dot = QLabel(f"● {theme.SEVERITY_TEXT[item.severity]}")
         dot.setStyleSheet(f"color: {theme.SEVERITY_COLOR[item.severity]}; font-weight: 600;")
         dot.setFixedWidth(110)
@@ -248,3 +261,11 @@ class SummaryPage(QWidget):
         btn.clicked.connect(lambda: self.navigate.emit(item.where))
         lay.addWidget(btn, 0, Qt.AlignTop)
         return card
+
+
+def _fill(widget: QWidget, role) -> None:
+    """Pinta el fondo del widget con el Base del tema, o con la fila alterna (role None)."""
+    color = widget.palette().color(QPalette.Base) if role is not None else QColor(theme.ALT_ROW)
+    pal = widget.palette()
+    pal.setColor(QPalette.Window, color)
+    widget.setPalette(pal)

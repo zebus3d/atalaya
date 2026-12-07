@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from PySide6.QtGui import QBrush, QColor
-from PySide6.QtWidgets import QCheckBox, QLineEdit, QMenu
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import QBrush, QColor, QIcon, QPainter, QPainterPath, QPalette, QPen, QPixmap
+from PySide6.QtWidgets import QApplication, QCheckBox, QLineEdit, QMenu
 
 from ..services import describe, network, ports
 from ..services.findings import Severity
@@ -17,6 +18,71 @@ STATUS_ES = {
     "FIN_WAIT1": "Cerrándose", "FIN_WAIT2": "Cerrándose", "LAST_ACK": "Cerrándose",
     "CLOSING": "Cerrándose", "CLOSE": "Cerrada", "": "",
 }
+
+# Un dibujo de líneas al lado del estado, en el color del texto, para ver de un vistazo qué
+# hace cada fila: oreja (escucha), enchufe metido en su base (conectada), reloj de arena
+# (conectando) y enchufe fuera de la base (cerrándose).
+STATUS_ICON = {
+    "Escuchando": ("ear", "Escuchando: espera a que otros se conecten a él."),
+    "Conectada": ("plug", "Conectada: hay una conexión abierta con otro equipo."),
+    "Conectando": ("hourglass", "Conectando: intentando abrir la conexión."),
+    "Cerrándose": ("unplugged", "Cerrándose: la conexión ya terminó y se está despidiendo."),
+    "Cerrada": ("unplugged", "Cerrada."),
+}
+_ICONS: dict[tuple[str, str], QIcon] = {}
+
+
+def _shape(kind: str) -> QPainterPath:
+    """Trazos en una caja de 32×32."""
+    path = QPainterPath()
+    if kind == "ear":
+        path.moveTo(9, 13)
+        path.cubicTo(9, 5, 23, 4, 24, 13)
+        path.cubicTo(25, 19, 19, 20, 18, 25)
+        path.cubicTo(17, 29, 11, 29, 10, 25)
+        path.moveTo(14, 15)
+        path.cubicTo(14, 10, 20, 10, 19.5, 14)
+        path.cubicTo(19, 17, 16, 17, 16.5, 20)
+    elif kind == "plug":
+        # Conectada: la clavija (pequeña) metida en la base (alta); las patillas no se ven.
+        path.moveTo(1, 16); path.lineTo(7, 16)
+        path.addRoundedRect(QRectF(7, 11, 7, 10), 2, 2)
+        path.addRoundedRect(QRectF(14, 8, 9, 16), 2, 2)
+        path.moveTo(23, 16); path.lineTo(31, 16)
+    elif kind == "unplugged":
+        # Sin conectar: separadas, con las patillas al aire y los agujeros de la base vacíos.
+        path.moveTo(1, 16); path.lineTo(3, 16)
+        path.addRoundedRect(QRectF(3, 11, 7, 10), 2, 2)
+        path.moveTo(10, 13.5); path.lineTo(13.5, 13.5)
+        path.moveTo(10, 18.5); path.lineTo(13.5, 18.5)
+        path.addRoundedRect(QRectF(19, 8, 9, 16), 2, 2)
+        path.addEllipse(QRectF(21.6, 12.6, 1.8, 1.8))
+        path.addEllipse(QRectF(21.6, 17.6, 1.8, 1.8))
+        path.moveTo(28, 16); path.lineTo(31, 16)
+    elif kind == "hourglass":
+        path.moveTo(9, 4); path.lineTo(23, 4)
+        path.moveTo(9, 28); path.lineTo(23, 28)
+        path.moveTo(11, 4); path.lineTo(11, 9); path.lineTo(16, 16); path.lineTo(11, 23); path.lineTo(11, 28)
+        path.moveTo(21, 4); path.lineTo(21, 9); path.lineTo(16, 16); path.lineTo(21, 23); path.lineTo(21, 28)
+    return path
+
+
+def status_icon(kind: str) -> QIcon:
+    """El icono de ese estado; vacío = hueco transparente, para que las filas queden alineadas."""
+    color = QApplication.palette().color(QPalette.Text)
+    key = (kind, color.name())
+    if key not in _ICONS:
+        pix = QPixmap(64, 64)
+        pix.fill(Qt.transparent)
+        if kind:
+            painter = QPainter(pix)
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.scale(2, 2)
+            painter.setPen(QPen(color, 2.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            painter.drawPath(_shape(kind))
+            painter.end()
+        _ICONS[key] = QIcon(pix)
+    return _ICONS[key]
 
 
 class NetworkPage(ListPage):
@@ -124,6 +190,12 @@ class NetworkPage(ListPage):
             common.text_item(self._dns.get(c.raddr, "")),
         ]
         items[0].setData(c, common.DATA_ROLE)
+        # UDP no tiene estados: si ya tiene destino, cuenta como conectada.
+        shown = "Escuchando" if is_listening(c) else (status or ("Conectada" if c.raddr else ""))
+        kind, why = STATUS_ICON.get(shown, ("", ""))
+        items[0].setIcon(status_icon(kind))
+        if why:
+            items[0].setToolTip(f"{why}\n{items[0].toolTip()}")
         common.tint_row(items, c.severity)
         return items
 

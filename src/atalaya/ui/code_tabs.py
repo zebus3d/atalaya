@@ -144,6 +144,7 @@ class CodeTab(QWidget):
         self.filter.textChanged.connect(self._filter)
         ll.addWidget(self.filter)
         self.funcs = QListWidget()
+        theme.alternate_rows(self.funcs)
         self.funcs.currentItemChanged.connect(lambda *_: self._show_asm())
         ll.addWidget(self.funcs, 1)
         split.addWidget(left)

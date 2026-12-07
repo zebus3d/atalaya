@@ -112,7 +112,7 @@ class ListPage(QWidget):
 
         self.view = QTreeView()
         self.view.setModel(self.proxy)
-        self.view.setAlternatingRowColors(True)
+        theme.alternate_rows(self.view)
         self.view.setUniformRowHeights(True)
         self.view.setSortingEnabled(True)
         self.view.setSelectionMode(QAbstractItemView.SingleSelection)

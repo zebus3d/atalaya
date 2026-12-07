@@ -191,6 +191,7 @@ class MainWindow(QMainWindow):
         from ..services.findings import Severity
         self.admin_label.setStyleSheet(
             f"color: {theme.SEVERITY_COLOR[Severity.INFO]}; padding: 4px 8px;")
+        self.summary_page.restyle()
 
     def changeEvent(self, event) -> None:
         from PySide6.QtCore import QEvent
