@@ -103,6 +103,11 @@ KNOWN: dict[str, str] = {
     "obexd": "Envío de ficheros por Bluetooth.",
     "geoclue": "Da la ubicación a las apps que la piden.",
     "colord": "Gestiona perfiles de color de pantallas e impresoras.",
+    # Aplicaciones
+    "zapzap": "ZapZap: cliente de WhatsApp para el escritorio (WhatsApp Web en su propia ventana).",
+    "ZapZap": "ZapZap: cliente de WhatsApp para el escritorio (WhatsApp Web en su propia ventana).",
+    "com.rtosta.zapzap*": "ZapZap: cliente de WhatsApp para el escritorio (WhatsApp Web en su "
+                          "propia ventana).",
     # Kernel (hilos)
     "kthreadd": "Hilo del kernel que crea a los demás hilos del kernel.",
     "kworker*": "Hilo de trabajo del kernel. Es normal ver muchos.",
