@@ -236,6 +236,86 @@ def _arch(rep: Report) -> None:
                          "están ya corregidos en versiones nuevas, pero nadie lo ha anotado.")
 
 
+# --- Detalle de un CVE -------------------------------------------------------------------
+
+CVE_RE = re.compile(r"^CVE-\d{4}-\d{4,}$")
+CVE_MAX_AGE = 7 * 86400
+VECTOR_ES = {"Local": "local: el atacante tiene que estar ya dentro del equipo",
+             "Remote": "remoto: se puede atacar por la red",
+             "NETWORK": "remoto: se puede atacar por la red",
+             "ADJACENT_NETWORK": "desde la misma red local",
+             "LOCAL": "local: el atacante tiene que estar ya dentro del equipo",
+             "PHYSICAL": "hace falta acceso físico al equipo"}
+
+
+@dataclass
+class CveInfo:
+    name: str
+    description: str = ""
+    kind: str = ""          # qué permite, en español
+    vector: str = ""        # local / remoto, en español
+    references: list[str] = field(default_factory=list)
+    source: str = ""
+
+
+def cve_sort_key(ref: str) -> tuple[int, int, str]:
+    """Orden por año y número (CVE-2025-49796 es más nuevo que CVE-2025-6170)."""
+    m = re.match(r"CVE-(\d{4})-(\d+)$", ref)
+    return (int(m.group(1)), int(m.group(2)), "") if m else (0, 0, ref)
+
+
+def cve_urls(cve: str) -> dict[str, str]:
+    return {"Arch": f"https://security.archlinux.org/{cve}",
+            "NVD": f"https://nvd.nist.gov/vuln/detail/{cve}",
+            "CVE.org": f"https://www.cve.org/CVERecord?id={cve}"}
+
+
+def parse_arch_cve(data: dict) -> CveInfo:
+    kinds = [KIND_ES.get(k.strip(), k.strip()) for k in (data.get("type") or "").split(",")]
+    return CveInfo(data.get("name", ""), (data.get("description") or "").replace("\r", "").strip(),
+                   ", ".join(k for k in kinds if k and k != "unknown"),
+                   VECTOR_ES.get(data.get("vector") or "", data.get("vector") or ""),
+                   [r for r in data.get("references") or [] if r.startswith("https://")],
+                   "Registro de seguridad de Arch")
+
+
+def parse_nvd_cve(data: dict) -> CveInfo:
+    items = data.get("vulnerabilities") or []
+    if not items:
+        return CveInfo("", source="NVD")
+    cve = items[0].get("cve", {})
+    desc = next((d.get("value", "") for d in cve.get("descriptions", []) if d.get("lang") == "en"), "")
+    vector = ""
+    for key in ("cvssMetricV31", "cvssMetricV30"):
+        for m in cve.get("metrics", {}).get(key, []):
+            vector = m.get("cvssData", {}).get("attackVector", "")
+            break
+        if vector:
+            break
+    refs = [r.get("url", "") for r in cve.get("references", []) if r.get("url", "").startswith("https://")]
+    return CveInfo(cve.get("id", ""), desc.strip(), "", VECTOR_ES.get(vector, vector.lower()),
+                   refs[:8], "NVD (base de datos de vulnerabilidades de EE. UU.)")
+
+
+def cve_details(cve: str, arch: bool) -> CveInfo:
+    """Descripción de un CVE. Solo se envía el identificador (CVE-AAAA-NNNN), nunca qué
+    paquetes tienes. Se guarda una semana en la caché."""
+    if not CVE_RE.match(cve):
+        raise ValueError(f"No es un identificador CVE: {cve}")
+    if arch:
+        try:
+            path = _fetch(f"https://security.archlinux.org/{cve}.json",
+                          cache_dir() / "cve" / f"arch-{cve}.json", CVE_MAX_AGE, timeout=20)
+            info = parse_arch_cve(json.loads(path.read_text()))
+            if info.description:
+                return info
+        except (OSError, ValueError):
+            pass
+    path = _fetch(f"https://services.nvd.nist.gov/rest/json/cves/2.0?cveId={cve}",
+                  cache_dir() / "cve" / f"nvd-{cve}.json", CVE_MAX_AGE, timeout=30)
+    return parse_nvd_cve(json.loads(path.read_text()))
+
+
 # --- Debian -----------------------------------------------------------------------------
 
 DEBIAN_LEVEL = {"high": 2, "medium": 1, "low": 0}

@@ -242,6 +242,30 @@ class FlowGraph(unittest.TestCase):
         cfg._layout_layers(g, {a: (100.0, 40.0) for a in g.blocks})
         self.assertLess(g.blocks[0x1000].y, g.blocks[0x1002].y)
 
+
+class CveDetails(unittest.TestCase):
+    def test_arch_json(self):
+        info = vulns.parse_arch_cve({"name": "CVE-2025-6020", "type": "arbitrary filesystem access",
+                                     "vector": "Local", "description": "Bad\r\nthing",
+                                     "references": ["https://x.org/a", "http://inseguro"]})
+        self.assertEqual(info.kind, "acceder a ficheros que no debería")
+        self.assertTrue(info.vector.startswith("local"))
+        self.assertEqual(info.description, "Bad\nthing")
+        self.assertEqual(info.references, ["https://x.org/a"])
+
+    def test_nvd_json(self):
+        data = {"vulnerabilities": [{"cve": {"id": "CVE-2024-1", "descriptions": [
+            {"lang": "es", "value": "x"}, {"lang": "en", "value": "Overflow"}],
+            "metrics": {"cvssMetricV31": [{"cvssData": {"attackVector": "NETWORK"}}]},
+            "references": [{"url": "https://a.b/c"}]}}]}
+        info = vulns.parse_nvd_cve(data)
+        self.assertEqual((info.name, info.description), ("CVE-2024-1", "Overflow"))
+        self.assertTrue(info.vector.startswith("remoto"))
+
+    def test_rejects_non_cve(self):
+        with self.assertRaises(ValueError):
+            vulns.cve_details("../../etc", True)
+
 if __name__ == "__main__":
     unittest.main()
 

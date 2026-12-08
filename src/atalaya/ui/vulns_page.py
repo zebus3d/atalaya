@@ -6,7 +6,7 @@ fila, con su gravedad, la versión que lo arregla y los CVE, y abajo el detalle.
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QBrush, QColor, QDesktopServices, QStandardItemModel
 from PySide6.QtWidgets import (QCheckBox, QHBoxLayout, QHeaderView, QLabel, QPushButton,
                                QSplitter, QTreeView, QVBoxLayout, QWidget)
@@ -26,6 +26,14 @@ def _severity(level: int, fixable: bool) -> Severity:
 LEVEL_SEVERITY = {0: Severity.INFO, 1: Severity.LOW, 2: Severity.MEDIUM, 3: Severity.HIGH}
 
 
+MAX_CVE_DETAILS = 8
+
+
+def _host(url: str) -> str:
+    from urllib.parse import urlparse
+    return urlparse(url).netloc or url
+
+
 def _ref_url(ref: str, distro_family: str) -> str:
     if ref.startswith("AVG-") or (ref.startswith("CVE-") and distro_family == "arch"):
         return f"https://security.archlinux.org/{ref}"
@@ -39,6 +47,7 @@ class VulnsPage(QWidget):
         super().__init__()
         self.main = main
         self.report: vulns.Report | None = None
+        self._cves: dict[str, object] = {}   # CVE → CveInfo o texto de error
         self.loaded_once = False
         self.family = vulns.family(vulns.os_release())
         lay = QVBoxLayout(self)
@@ -69,7 +78,7 @@ class VulnsPage(QWidget):
 
         self.model = QStandardItemModel(0, 6)
         self.model.setHorizontalHeaderLabels(
-            ["Paquete", "Gravedad", "Instalado", "Arreglado en", "Un atacante podría", "Fallos"])
+            ["Paquete", "Gravedad", "Instalado", "Arreglado en", "Un atacante podría", "CVE"])
         self.view = QTreeView()
         self.view.setRootIsDecorated(False)
         self.view.setModel(self.model)
@@ -80,9 +89,10 @@ class VulnsPage(QWidget):
         hdr = self.view.header()
         hdr.setSectionResizeMode(QHeaderView.Interactive)
         hdr.setStretchLastSection(True)
-        for col, w in enumerate((200, 90, 150, 150, 280)):
+        for col, w in enumerate((180, 90, 140, 140, 300)):
             self.view.setColumnWidth(col, w)
         self.view.selectionModel().currentRowChanged.connect(self._on_current)
+        self.view.doubleClicked.connect(self._open_first)
 
         self.detail = common.ReadableBrowser()
         self.detail.setOpenLinks(False)
@@ -90,8 +100,15 @@ class VulnsPage(QWidget):
         split = QSplitter(Qt.Vertical)
         split.addWidget(self.view)
         split.addWidget(self.detail)
-        split.setSizes([480, 200])
+        split.setSizes([340, 360])
         lay.addWidget(split, 1)
+
+    def _open_first(self, index) -> None:
+        pkg = self.model.index(index.row(), 0).data(common.DATA_ROLE)
+        vs = [v for v in self.report.vulns if v.package == pkg] if self.report and pkg else []
+        refs = [r for v in vs for r in [v.advisory, *v.ids] if _ref_url(r, self.family)]
+        if refs:
+            QDesktopServices.openUrl(QUrl(_ref_url(refs[0], self.family)))
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
@@ -160,7 +177,7 @@ class VulnsPage(QWidget):
                 continue
             level = max(v.level for v in vs)
             sev = _severity(level, fix)
-            ids = sorted({i for v in vs for i in v.ids})
+            ids = sorted({i for v in vs for i in v.ids}, key=vulns.cve_sort_key)
             advs = sorted({v.advisory for v in vs if v.advisory})
             n = len(ids) or len(advs) or len(vs)
             fixed = max((v.fixed or "" for v in vs), key=len) or "sin arreglo"
@@ -175,7 +192,11 @@ class VulnsPage(QWidget):
             if not fix:
                 d.setForeground(QBrush(QColor(theme.MUTED)))
             k = common.text_item("; ".join(kinds), "; ".join(kinds), sort="; ".join(kinds))
-            f = common.text_item(f"{n}", ", ".join(ids or advs), sort=n)
+            refs = ids or advs
+            label = (refs[-1] + (f"  (+{n - 1})" if n > 1 else "")) if refs else f"{n}"
+            f = common.text_item(label, ", ".join(refs) + "\nDoble clic: abrir el aviso en el navegador.",
+                                 sort=n)
+            f.setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter)
             row = [a, b, c, d, k, f]
             common.tint_row(row, sev)
             self.model.appendRow(row)
@@ -184,6 +205,35 @@ class VulnsPage(QWidget):
         pkg = self.model.index(current.row(), 0).data(common.DATA_ROLE)
         if not pkg or not self.report:
             return
+        self._render(pkg)
+        ids = self._cve_ids(pkg)
+        todo = [c for c in ids[:MAX_CVE_DETAILS] if c not in self._cves]
+        if todo:
+            arch = self.family == "arch"
+
+            def work(_p):
+                out = {}
+                for c in todo:
+                    try:
+                        out[c] = vulns.cve_details(c, arch)
+                    except (OSError, ValueError) as exc:
+                        out[c] = f"No se pudo descargar la descripción ({exc})."
+                return out
+
+            run_task(work, lambda res, p=pkg: self._details_loaded(p, res))
+
+    def _details_loaded(self, pkg: str, res: dict) -> None:
+        self._cves.update(res)
+        cur = self.view.currentIndex()
+        if cur.isValid() and self.model.index(cur.row(), 0).data(common.DATA_ROLE) == pkg:
+            self._render(pkg)
+
+    def _cve_ids(self, pkg: str) -> list[str]:
+        vs = [v for v in self.report.vulns if v.package == pkg] if self.report else []
+        return sorted({i for v in vs for i in v.ids if vulns.CVE_RE.match(i)},
+                      key=vulns.cve_sort_key, reverse=True)
+
+    def _render(self, pkg: str) -> None:
         vs = [v for v in self.report.vulns if v.package == pkg]
         e = common.escape
         html = [f"<h3>{e(pkg)} {e(vs[0].installed)}</h3>"]
@@ -203,4 +253,34 @@ class VulnsPage(QWidget):
             title = f"{e(v.title)}. " if v.title else ""
             html.append(f"<p><b>Gravedad {vulns.LEVEL_TEXT[v.level]}.</b> {title}{what}"
                         f"<br>{links}</p>")
+        ids = self._cve_ids(pkg)
+        if ids:
+            html.append(f"<h3>Qué es cada fallo</h3><p style='color:{theme.MUTED}'>Descripción "
+                        "original (en inglés). Para descargarla solo se envía el número del CVE, "
+                        "nunca qué tienes instalado.</p>")
+        for c in ids[:MAX_CVE_DETAILS]:
+            links = " · ".join(f"<a href='{u}'>{name}</a>" for name, u in vulns.cve_urls(c).items()
+                               if name != "Arch" or self.family == "arch")
+            info = self._cves.get(c)
+            html.append(f"<p><b>{e(c)}</b> — {links}<br>")
+            if info is None:
+                html.append(f"<span style='color:{theme.MUTED}'>Cargando la descripción…</span>")
+            elif isinstance(info, str):
+                html.append(f"<span style='color:{theme.MUTED}'>{e(info)}</span>")
+            else:
+                facts = [x for x in (f"Permite {e(info.kind)}" if info.kind else "",
+                                     f"Ataque {e(info.vector)}" if info.vector else "") if x]
+                if facts:
+                    html.append("<i>" + ". ".join(facts) + ".</i><br>")
+                html.append(e(info.description or "Sin descripción publicada."))
+                if info.references:
+                    html.append("<br>Más información: " + ", ".join(
+                        f"<a href='{e(r)}'>{e(_host(r))}</a>" for r in info.references[:5]))
+            html.append("</p>")
+        if len(ids) > MAX_CVE_DETAILS:
+            html.append(f"<p style='color:{theme.MUTED}'>Y {len(ids) - MAX_CVE_DETAILS} más: "
+                        + ", ".join(f"<a href='{vulns.cve_urls(c)['NVD']}'>{e(c)}</a>"
+                                    for c in ids[MAX_CVE_DETAILS:]) + "</p>")
+        bar = self.detail.verticalScrollBar().value()
         self.detail.setHtml("".join(html))
+        self.detail.verticalScrollBar().setValue(bar)
