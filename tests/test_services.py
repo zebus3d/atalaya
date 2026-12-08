@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from atalaya.services import audit, autoruns, control, describe, gpu, network, ports, processes, strings, trust, versions, virustotal, vulns
+from atalaya.services import audit, autoruns, control, describe, gpu, network, ports, processes, strings, syntax, trust, versions, virustotal, vulns
 from atalaya.services.findings import Flag, Severity
 
 
@@ -540,3 +540,28 @@ class Vulns(unittest.TestCase):
         self.assertIn("pam (media, de 2025)", f[1].detail)
         self.assertEqual(audit.vuln_findings(vulns.Report(error="x"))[0].severity, Severity.LOW)
 
+
+
+@unittest.skipUnless(syntax.available(), "Pygments no está instalado")
+class Syntax(unittest.TestCase):
+    def test_shell_por_interprete(self):
+        lang, lines = syntax.highlight('# hola\nif [ "$A" ]; then echo 1; fi\n', "x", "sh")
+        self.assertIn("Bash", lang)
+        self.assertEqual(lines[0], [(0, 6, "comment")])
+        self.assertIn("keyword", {c for _s, _n, c in lines[1]})
+        self.assertIn("variable", {c for _s, _n, c in lines[1]})
+
+    def test_por_extension_y_lineas(self):
+        text = "def f():\n    return 'a'\n"
+        lang, lines = syntax.highlight(text, "x.py")
+        self.assertEqual(lang, "Python")
+        self.assertEqual(len(lines), text.count("\n") + 1)
+
+    def test_columnas_en_utf16_como_qt(self):
+        # Un emoji ocupa 2 unidades en UTF-16: la cadena que lo sigue empieza en la 4.
+        _lang, lines = syntax.highlight("# 😀\necho 😀 'b'\n", "x.sh", "bash")
+        self.assertEqual(lines[0], [(0, 4, "comment")])
+        self.assertIn((8, 3, "string"), lines[1])
+
+    def test_sin_lenguaje_conocido(self):
+        self.assertIsNone(syntax.highlight("hola", "notas.sin_extension_rara"))

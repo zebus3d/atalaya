@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QCheckBox, QFileDialog, QFrame, QHBoxLayout, QHea
 from ..services import describe, pkgowner, strings, virustotal
 from ..services.findings import Severity
 from . import common, theme
-from .code_tabs import CapabilitiesTab, CodeTab, load_target
+from .code_tabs import CapabilitiesTab, CodeTab, ScriptTab, detect_kind, load_target
 from .workers import run_task
 
 
@@ -121,7 +121,11 @@ class FilePage(QWidget):
         il.addLayout(vt_row)
         self.tabs.addTab(info, "Resumen y VirusTotal")
         self.caps = CapabilitiesTab()
+        self.caps.setOpenLinks(False)
+        self.caps.anchorClicked.connect(self._on_link)
         self.code_tab = CodeTab()
+        self.script_tab = ScriptTab()
+        self.kind, self.interp = "", ""
 
         # --- Pestaña cadenas
         st = QWidget()
@@ -163,6 +167,7 @@ class FilePage(QWidget):
         self.strings_tab = st
         self.tabs.addTab(st, "Cadenas de texto (strings)")
         self.tabs.addTab(self.code_tab, "Pseudocódigo y ensamblador")
+        self.tabs.addTab(self.script_tab, "Código del script")
         self.tabs.addTab(self.caps, "Qué puede hacer")
 
         # --- Pestaña buscar un hash a mano
@@ -181,6 +186,7 @@ class FilePage(QWidget):
         self.tabs.addTab(hw, "Buscar una huella")
 
         self._set_enabled(False)
+        self._show_tabs_for("")
         self.info.setHtml(f"<p style='color:{theme.MUTED}'>Todavía no has elegido ningún fichero.</p>")
 
     # --- carga ---------------------------------------------------------------------------
@@ -210,8 +216,15 @@ class FilePage(QWidget):
         if not os.access(p, os.R_OK):
             QMessageBox.warning(self, "Atalaya", "No tienes permiso para leer ese fichero.")
             return
+        try:
+            kind, interp = detect_kind(p)
+        except OSError as exc:
+            QMessageBox.warning(self, "Atalaya", f"No se pudo leer el fichero:\n{exc.strerror}")
+            return
         self.path = p
+        self.kind, self.interp = kind, interp
         self.sha256 = ""
+        self._show_tabs_for(kind)
         self.path_edit.setText(str(p))
         self._set_enabled(False)
         self.tabs.setCurrentIndex(0)
@@ -224,24 +237,39 @@ class FilePage(QWidget):
             return st, sha
 
         run_task(work, self._loaded, lambda m: self.info.setHtml(f"<p>Error: {common.escape(m)}</p>"))
-        self._load_strings()
-        self.caps.show_loading()
         self.code_tab.clear()
-        run_task(lambda _p: load_target(p), lambda res: self._target_loaded(p, res),
+        self.script_tab.clear()
+        if kind in ("elf", "other"):
+            self._load_strings()
+        if kind == "other":
+            self.caps.show_other("No es un programa de Linux (ELF) ni un script.")
+            return
+        self.caps.show_loading()
+        run_task(lambda _p: load_target(p, kind, interp), lambda res: self._target_loaded(p, kind, res),
                  lambda m: self.caps.show_other(f"No se pudo leer: {m.split(': ', 1)[-1]}"))
 
-    def _target_loaded(self, path: Path, res) -> None:
+    def _show_tabs_for(self, kind: str) -> None:
+        """Cada tipo de fichero, sus pestañas: un script no tiene ensamblador ni hace falta
+        sacarle las cadenas, y a un fichero cualquiera no se le puede ver el código."""
+        text = kind in ("script", "text")
+        self.tabs.setTabVisible(self.tabs.indexOf(self.strings_tab), not text)
+        self.tabs.setTabVisible(self.tabs.indexOf(self.code_tab), kind == "elf")
+        self.tabs.setTabVisible(self.tabs.indexOf(self.script_tab), text)
+        self.tabs.setTabVisible(self.tabs.indexOf(self.caps), kind in ("elf", "script"))
+        self.tabs.setTabText(self.tabs.indexOf(self.script_tab),
+                             "Código del script" if kind == "script" else "Contenido")
+
+    def _target_loaded(self, path: Path, kind: str, res) -> None:
         if path != self.path:
             return  # el usuario ya eligió otro fichero
-        kind, data = res
         if kind == "elf":
-            self.caps.show_elf(path, data)
-            self.code_tab.set_elf(path, data)
-        elif kind == "script":
-            self.caps.show_script(path, data)
-            self.code_tab.set_script(data)
-        else:
-            self.caps.show_other(data)
+            self.caps.show_elf(path, res)
+            self.code_tab.set_elf(path, res)
+            return
+        text, truncated, colors = res
+        self.script_tab.set_text(text, truncated, self.interp if kind == "script" else None, colors)
+        if kind == "script":
+            self.caps.show_script(self.interp, text)
 
     def _loaded(self, res) -> None:
         st, sha = res
@@ -263,9 +291,15 @@ class FilePage(QWidget):
             html.append("<p>No pertenece a ningún paquete de la distribución.</p>")
         for src, txt in desc:
             html.append(f"<p><b>{e(src)}:</b> {e(txt)}</p>")
-        html.append("<p><b>Ver por dentro:</b> <a href='atalaya:strings'>cadenas de texto "
-                    "(strings)</a> · <a href='atalaya:code'>pseudocódigo y ensamblador</a> · "
-                    "<a href='atalaya:caps'>qué puede hacer</a></p>")
+        html.append("<p><b>Ver por dentro:</b> " + {
+            "elf": "<a href='atalaya:strings'>cadenas de texto (strings)</a> · "
+                   "<a href='atalaya:code'>pseudocódigo y ensamblador</a> · "
+                   "<a href='atalaya:caps'>qué puede hacer</a>",
+            "script": f"<a href='atalaya:script'>el código del script</a> "
+                      f"({e(self.interp or 'sin intérprete')}) · "
+                      "<a href='atalaya:caps'>qué puede hacer</a>",
+            "text": "<a href='atalaya:script'>el contenido</a> (es un fichero de texto)",
+        }.get(self.kind, "<a href='atalaya:strings'>cadenas de texto (strings)</a>") + "</p>")
         if st.st_mode & 0o4000:
             html.append(f"<p style='color:{theme.SEVERITY_COLOR[Severity.MEDIUM]}'>● Tiene el permiso SUID: se ejecuta con los "
                         "privilegios de su dueño.</p>")
@@ -286,8 +320,13 @@ class FilePage(QWidget):
         self.info.setHtml("".join(html))
 
     def _on_link(self, url) -> None:
+        link = url.toString()
+        if link.startswith("atalaya:line:"):  # «Línea N» en «Qué puede hacer» de un script
+            self.tabs.setCurrentWidget(self.script_tab)
+            self.script_tab.view.go_to_line(int(link.rsplit(":", 1)[1]))
+            return
         target = {"atalaya:strings": self.strings_tab, "atalaya:code": self.code_tab,
-                  "atalaya:caps": self.caps}.get(url.toString())
+                  "atalaya:script": self.script_tab, "atalaya:caps": self.caps}.get(link)
         if target is not None:
             self.tabs.setCurrentWidget(target)
         else:

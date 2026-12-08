@@ -4,14 +4,15 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QRegularExpression
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QSyntaxHighlighter, QTextCharFormat
+from PySide6.QtCore import QRect, QRegularExpression, QSize, Qt
+from PySide6.QtGui import (QColor, QFont, QFontDatabase, QPainter, QSyntaxHighlighter,
+                           QTextCharFormat)
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QDialog, QDialogButtonBox,
                                QFileDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget,
                                QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QPushButton,
                                QSplitter, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
 
-from ..services import autoruns, cfg, disasm, elfinfo, patch, pkgowner
+from ..services import autoruns, cfg, disasm, elfinfo, patch, pkgowner, syntax
 from ..services.findings import Severity
 from . import common, theme
 from .graph_view import GraphView
@@ -97,21 +98,21 @@ class CapabilitiesTab(common.ReadableBrowser):
                     f"Entropía: {info.entropy:.2f} de 8 (más de 7,4 suele ser cifrado o comprimido)</p>")
         self.setHtml("".join(html))
 
-    def show_script(self, path: Path, text: str) -> None:
+    def show_script(self, interp: str, text: str) -> None:
         e = common.escape
-        first = text.splitlines()[0] if text else ""
         hits = []
         for n, line in enumerate(text.splitlines(), 1):
             flags = autoruns.shell_line_flags(line) + [
                 f for f in autoruns.command_flags(line) if f.severity >= Severity.MEDIUM]
             for f in dict.fromkeys(flags):
                 hits.append((n, line.strip(), f))
-        html = [f"<h3>Es un script ({e(first[2:].strip() or 'sin intérprete')})</h3>",
-                "<p>Los scripts son texto: puedes leerlo entero en la pestaña «Código».</p>"]
+        html = [f"<h3>Es un script ({e(interp or 'sin intérprete')})</h3>",
+                "<p>Los scripts son texto: puedes leerlo entero en la pestaña «Código del script».</p>"]
         if hits:
             for n, line, f in hits[:200]:
                 color = theme.SEVERITY_COLOR[f.severity]
-                html.append(f"<p><b style='color:{color}'>● Línea {n}</b>: {e(f.reason)}<br>"
+                html.append(f"<p><a href='atalaya:line:{n}' style='color:{color}'><b>● Línea {n}</b></a>"
+                            f": {e(f.reason)}<br>"
                             f"<code>{e(line[:200])}</code></p>")
         else:
             html.append("<p>No hay ninguna línea con patrones sospechosos conocidos.</p>")
@@ -306,11 +307,6 @@ class CodeTab(QWidget):
             (self.graph_btn if disasm.has_objdump() else self.dec_btn).setChecked(True)
         self._update_controls()
         self.funcs.setCurrentRow(0)
-
-    def set_script(self, text: str) -> None:
-        self.clear()
-        self.code.setPlainText(text)
-        self.status.setText("Script: se muestra tal cual.")
 
     def _filter(self, text: str) -> None:
         t = text.lower()
@@ -619,13 +615,194 @@ class HexEditDialog(QDialog):
         self.buttons.button(QDialogButtonBox.Ok).setEnabled(ok)
 
 
-def load_target(path: Path):
-    """En un hilo: devuelve ('elf', info) | ('script', texto) | ('other', mensaje)."""
-    if elfinfo.is_elf(path):
-        pkgowner.load()
-        return "elf", elfinfo.parse(path)
+# Extensión -> intérprete, para scripts que no traen la línea «#!».
+SCRIPT_EXT = {".sh": "sh", ".bash": "bash", ".zsh": "zsh", ".ksh": "ksh", ".fish": "fish",
+              ".py": "python", ".pl": "perl", ".rb": "ruby", ".lua": "lua", ".php": "php",
+              ".js": "node", ".tcl": "tcl", ".awk": "awk", ".ps1": "powershell"}
+
+
+def _is_text(head: bytes) -> bool:
+    if b"\0" in head:
+        return False
+    for cut in range(4):  # el bloque leído puede partir un carácter UTF-8 al final
+        try:
+            head[:len(head) - cut].decode("utf-8")
+            return True
+        except UnicodeDecodeError:
+            continue
+    return False
+
+
+def detect_kind(path: Path) -> tuple[str, str]:
+    """Rápido (lee 4 KB): ('elf', '') | ('script', intérprete) | ('text', '') | ('other', '')."""
     with open(path, "rb") as fh:
-        head = fh.read(MAX_SCRIPT_BYTES)
-    if head.startswith(b"#!") and b"\0" not in head[:4096]:
-        return "script", head.decode("utf-8", errors="replace")
-    return "other", "No es un programa de Linux (ELF) ni un script."
+        head = fh.read(4096)
+    if head.startswith(b"\x7fELF"):
+        return "elf", ""
+    if head.startswith(b"#!") and b"\0" not in head:
+        words = head[2:].split(b"\n", 1)[0].decode("utf-8", "replace").split()
+        prog = Path(words[0]).name if words else ""
+        if prog == "env":  # #!/usr/bin/env [-S] python3
+            prog = next((w for w in words[1:] if not w.startswith("-")), prog)
+        return "script", prog
+    if not head or not _is_text(head):
+        return "other", ""
+    interp = SCRIPT_EXT.get(path.suffix.lower())
+    return ("script", interp) if interp else ("text", "")
+
+
+def load_target(path: Path, kind: str, interp: str = ""):
+    """En un hilo: la información de un ELF, o (texto, cortado, colores) de un script o
+    fichero de texto (como mucho 2 MB). Colores: lo que da syntax.highlight, o None."""
+    if kind == "elf":
+        pkgowner.load()
+        return elfinfo.parse(path)
+    with open(path, "rb") as fh:
+        raw = fh.read(MAX_SCRIPT_BYTES + 1)
+    text = raw[:MAX_SCRIPT_BYTES].decode("utf-8", errors="replace")
+    # Saltos de línea de Unix: así las líneas de Qt y las de Pygments coinciden.
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    return text, len(raw) > MAX_SCRIPT_BYTES, syntax.highlight(text, path.name, interp or None)
+
+
+class ScriptHighlighter(QSyntaxHighlighter):
+    """Colores mínimos para shell (y que no estorben en python, perl…)."""
+
+    def __init__(self, doc):
+        super().__init__(doc)
+        kw = (r"\b(if|then|else|elif|fi|for|while|until|do|done|case|esac|in|function|return|"
+              r"exit|local|export|readonly|def|class|import|from|try|except|with|sub|my|end)\b")
+        self.rules = [
+            (QRegularExpression(kw), _fmt(theme.CODE["jump"], True)),
+            (QRegularExpression(r'"(?:[^"\\]|\\.)*"|\'[^\']*\''), _fmt(theme.CODE["string"])),
+            (QRegularExpression(r"\$\{[^}]*\}|\$[A-Za-z_][A-Za-z0-9_]*|\$[0-9@#?$!*-]"),
+             _fmt(theme.CODE["target"])),
+            (QRegularExpression(r"^\s*[A-Za-z_][A-Za-z0-9_]*\s*\(\)"), _fmt(theme.CODE["function"], True)),
+            (QRegularExpression(r"(^|\s)#.*$"), _fmt(theme.CODE_COMMENT)),
+        ]
+
+        self.spans: list[list[syntax.Span]] | None = None
+        self.use_rules = True
+
+    def set_mode(self, spans, use_rules: bool) -> None:
+        """spans: colores de Pygments por línea; si no hay, reglas básicas (o nada)."""
+        self.spans, self.use_rules = spans, use_rules
+        c = theme.CODE
+        self.formats = {"keyword": _fmt(c["jump"], True), "function": _fmt(c["function"], True),
+                        "builtin": _fmt(c["function"]), "variable": _fmt(c["target"]),
+                        "string": _fmt(c["string"]), "number": _fmt(c["number"]),
+                        "comment": _fmt(theme.CODE_COMMENT)}
+        self.formats["comment"].setFontItalic(True)
+
+    def highlightBlock(self, text: str) -> None:
+        if self.spans is not None:
+            n = self.currentBlock().blockNumber()
+            for start, length, cls in self.spans[n] if n < len(self.spans) else ():
+                self.setFormat(start, length, self.formats[cls])
+            return
+        if not self.use_rules:
+            return
+        for rx, fmt in self.rules:
+            it = rx.globalMatch(text)
+            while it.hasNext():
+                m = it.next()
+                self.setFormat(m.capturedStart(), m.capturedLength(), fmt)
+
+
+class _LineNumbers(QWidget):
+    def __init__(self, view: "NumberedText"):
+        super().__init__(view)
+        self.view = view
+
+    def sizeHint(self) -> QSize:
+        return QSize(self.view.gutter_width(), 0)
+
+    def paintEvent(self, event) -> None:
+        self.view.paint_gutter(event)
+
+
+class NumberedText(QPlainTextEdit):
+    """Texto de solo lectura con el número de cada línea a la izquierda."""
+
+    def __init__(self):
+        super().__init__()
+        self.setReadOnly(True)
+        self.setLineWrapMode(QPlainTextEdit.NoWrap)
+        self.setFont(QFontDatabase.systemFont(QFontDatabase.FixedFont))
+        self.gutter = _LineNumbers(self)
+        self.blockCountChanged.connect(lambda _n: self.setViewportMargins(self.gutter_width(), 0, 0, 0))
+        self.updateRequest.connect(self._scrolled)
+        self.setViewportMargins(self.gutter_width(), 0, 0, 0)
+
+    def gutter_width(self) -> int:
+        digits = len(str(max(1, self.blockCount())))
+        return 14 + self.fontMetrics().horizontalAdvance("9") * max(3, digits)
+
+    def _scrolled(self, rect, dy) -> None:
+        if dy:
+            self.gutter.scroll(0, dy)
+        else:
+            self.gutter.update(0, rect.y(), self.gutter.width(), rect.height())
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        cr = self.contentsRect()
+        self.gutter.setGeometry(QRect(cr.left(), cr.top(), self.gutter_width(), cr.height()))
+
+    def paint_gutter(self, event) -> None:
+        p = QPainter(self.gutter)
+        p.setPen(QColor(theme.MUTED))
+        block = self.firstVisibleBlock()
+        top = round(self.blockBoundingGeometry(block).translated(self.contentOffset()).top())
+        h = self.fontMetrics().height()
+        w = self.gutter.width() - 8
+        while block.isValid() and top <= event.rect().bottom():
+            bottom = top + round(self.blockBoundingRect(block).height())
+            if block.isVisible() and bottom >= event.rect().top():
+                p.drawText(0, top, w, h, Qt.AlignRight, str(block.blockNumber() + 1))
+            block = block.next()
+            top = bottom
+        p.end()
+
+    def go_to_line(self, n: int) -> None:
+        block = self.document().findBlockByNumber(max(0, n - 1))
+        cur = self.textCursor()
+        cur.setPosition(block.position())
+        self.setTextCursor(cur)
+        self.centerCursor()
+
+
+class ScriptTab(QWidget):
+    """El texto de un script (o de cualquier fichero de texto), tal cual, sin ejecutarlo."""
+
+    def __init__(self):
+        super().__init__()
+        lay = QVBoxLayout(self)
+        self.status = QLabel("")
+        self.status.setObjectName("Muted")
+        self.status.setWordWrap(True)
+        lay.addWidget(self.status)
+        self.view = NumberedText()
+        self.highlighter = ScriptHighlighter(self.view.document())
+        lay.addWidget(self.view, 1)
+
+    def clear(self) -> None:
+        self.view.setPlainText("")
+        self.status.setText("")
+
+    def set_text(self, text: str, truncated: bool, interp: str | None, colors=None) -> None:
+        lang, spans = colors if colors else ("", None)
+        # Sin Pygments, los scripts llevan colores básicos; el texto suelto, ninguno.
+        self.highlighter.set_mode(spans, use_rules=bool(interp))
+        self.view.setPlainText(text)
+        lines = text.count("\n") + (0 if text.endswith("\n") or not text else 1)
+        what = f"Script de {interp}" if interp else "Fichero de texto"
+        msg = f"{what} · {lines} líneas"
+        if lang and lang.lower() != (interp or "").lower():
+            msg += f" · colores de {lang}"
+        msg += ". Se muestra tal cual: aquí no se ejecuta nada."
+        if truncated:
+            msg += f" Solo se muestran los primeros {MAX_SCRIPT_BYTES // 1048576} MB."
+        elif not spans and len(text) > syntax.MAX_CHARS:
+            msg += " Es demasiado largo para colorearlo."
+        self.status.setText(msg)
