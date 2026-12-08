@@ -11,11 +11,26 @@ adaptado a cómo funciona Linux:
 | Process Explorer | **Procesos** | Árbol de procesos con CPU, memoria y VRAM (estilo htop), qué es cada uno, avisos, detalles (ficheros abiertos, librerías, conexiones), pausar/cerrar (también los de root, con contraseña) |
 | TCPView | **Red** | Conexiones y puertos en vivo, filtro exacto por puerto (`netstat -tunap \| grep`), DNS inverso, resalta las nuevas |
 | Autoruns | **Autoarranque** | systemd, autostart del escritorio, cron, ficheros de la shell, `ld.so.preload`, módulos del kernel, udev, PAM, hooks de pacman/APT, NetworkManager, init.d, claves SSH |
-| Strings | **Analizar fichero → Cadenas** | Texto ASCII y UTF-16 de un binario, con las «interesantes» marcadas (URLs, IPs, órdenes de shell, credenciales, minería…) |
-| Sigcheck + VirusTotal | **Analizar fichero → VirusTotal** | Consulta por SHA-256 (no envía el fichero) y, con confirmación, subida del fichero |
-| Ghidra (lo básico) | **Analizar fichero → Qué puede hacer / Código** | Traduce las funciones del sistema que usa un programa a frases («se conecta a la red», «carga módulos en el kernel»…), detecta UPX/cifrado; ensamblador por función (objdump) y pseudocódigo C con el decompilador de Ghidra si instalas `rizin` + `rz-ghidra` |
+| Strings | **Analizar binario → Cadenas de texto** | Texto ASCII y UTF-16 de un binario, con las «interesantes» marcadas (URLs, IPs, órdenes de shell, credenciales, minería…) |
+| Sigcheck + VirusTotal | **Analizar binario → Resumen** | Veredicto de VirusTotal por SHA-256 (no envía el fichero); sin clave, enlace al informe web. Con confirmación, subida del fichero |
+| Ghidra / radare2 (lo básico) | **Analizar binario → Pseudocódigo y ensamblador** | **Grafo** de cada función (cajas y flechas, bucles marcados, textos que usa cada instrucción), ensamblador explicado en llano al pasar el ratón y pseudocódigo C con el decompilador de Ghidra (`rizin` + `rz-ghidra`, se instala con un botón) |
+| Hiew / OllyDbg (parches) | **Analizar binario → Grafo, clic derecho** | Invertir un salto condicional, saltar siempre, no saltar nunca, anular con `nop` o editar los bytes en hexadecimal con vista previa. Se guarda como **copia**: el original no se toca |
+| — | **Analizar binario → Qué puede hacer** | Traduce las funciones del sistema que usa un programa a frases («se conecta a la red», «carga módulos en el kernel»…), detecta UPX/cifrado |
+| arch-audit / debsecan | **Vulnerabilidades** | Paquetes instalados con fallos de seguridad publicados (CVE): gravedad, versión que lo arregla y enlaces a cada aviso. Arch, Debian, Ubuntu, Fedora, openSUSE y Void |
 | — | **Resumen** | Un botón «Analizar mi equipo» y un veredicto en una frase |
 | — | **Auditoría** | Cuentas con UID 0, SUID de root fuera de sitio, procesos ocultos (rootkits), kernel contaminado, cortafuegos, puertos expuestos, SSH, intentos de acceso fallidos, permisos de `/etc`, **fallos de seguridad conocidos en tus paquetes** (como arch-audit/debsecan, en Arch, Debian, Ubuntu, Fedora, openSUSE y Void), actualizaciones pendientes, integridad de los paquetes |
+
+## Capturas
+
+| | |
+|---|---|
+| ![Grafo de una función con un salto invertido](doc/capturas/grafo.png) | ![Vulnerabilidades de los paquetes instalados](doc/capturas/vulnerabilidades.png) |
+| **Grafo y parches**: verde si la condición se cumple, rojo si no. El salto resaltado se ha invertido y queda pendiente de guardar como copia. | **Vulnerabilidades**: lo mismo que arch-audit, en una tabla con la explicación de cada fallo. |
+| ![Cadenas interesantes de un binario](doc/capturas/cadenas.png) | ![Veredicto de VirusTotal](doc/capturas/virustotal.png) |
+| **Cadenas de texto** (strings) con las interesantes marcadas. | **VirusTotal**: el veredicto sale en el resumen del fichero. |
+
+Desde **Procesos**, **Red** o **Autoarranque**, clic derecho → **«Analizar este binario…»**
+lleva cualquier programa a esta sección.
 
 ## Pensado para principiantes
 
@@ -53,9 +68,15 @@ privadas, y se cierra al salir de Atalaya.
 
 ### VirusTotal
 
-Hace falta una clave gratuita (cuenta en virustotal.com → perfil → API key). Se pega en
+**Sin clave** también se puede: el resumen del fichero enlaza a su informe en virustotal.com
+(solo con la huella). **Con clave** gratuita (cuenta en virustotal.com → perfil → API key), el
+veredicto sale dentro de Atalaya cada vez que abres un fichero. La clave se pega en
 **Ajustes** y se guarda en `~/.config/atalaya/virustotal.key` con permisos `0600`
 (o en la variable `VT_API_KEY`). La API gratuita permite 4 consultas por minuto y 500 al día.
+
+Cada usuario usa **su propia clave**: una clave gratuita incrustada en la aplicación sería
+de todos (500 consultas al día para todos los usuarios juntos), cualquiera podría sacarla, y
+las condiciones de VirusTotal no permiten usar la API gratuita así en un programa para otros.
 
 - **Consultar** envía solo la huella SHA-256: el fichero no sale del equipo.
 - **Subir** envía el fichero completo y pide confirmación: los ficheros subidos quedan a
@@ -71,6 +92,14 @@ python3 -m atalaya --screenshot /tmp/x.png --page processes   # captura sin pant
 Estructura: `src/atalaya/services/` es la lógica (sin Qt, con tests) y `src/atalaya/ui/` la
 interfaz. Los hilos solo emiten señales; nunca tocan widgets. Log en
 `~/.local/state/atalaya/atalaya.log`.
+
+### Grafo y parches
+
+El grafo se construye con `objdump` (ya instalado en casi cualquier Linux) y se coloca con
+Graphviz (`dot`) si está; si no, con un colocado propio. No hace falta rizin para ver el
+grafo ni para parchear; rizin solo da el pseudocódigo y «Buscar todas las funciones» en
+programas sin nombres de función. Los parches de saltos son para x86 y x86-64; la edición
+en hexadecimal vale para cualquier arquitectura. Nada de esto ejecuta el programa.
 
 ## Hoja de ruta (ideas)
 
