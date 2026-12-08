@@ -7,6 +7,7 @@ herramienta lo admite, y con tiempo máximo.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -73,13 +74,69 @@ def disassemble(path: str | Path, start: int | None = None, stop: int | None = N
 
 # --- Pseudocódigo ----------------------------------------------------------------------
 
-def decompiler() -> str | None:
-    """Qué decompilador hay: 'rizin', 'r2' o None. Ambos usan el motor de Ghidra."""
+_decompiler_cache: list[str | None] = []
+
+
+def decompiler(refresh: bool = False) -> str | None:
+    """Qué decompilador hay: 'rizin', 'r2' o None. Ambos usan el motor de Ghidra.
+
+    Se mira una vez (lanza la herramienta) y se recuerda; `refresh` tras instalarlo.
+    """
+    if _decompiler_cache and not refresh:
+        return _decompiler_cache[0]
+    found = None
     if shutil.which("rizin") and _plugin_ok(["rizin", "-qc", "Lc", "--"], "ghidra"):
-        return "rizin"
-    if shutil.which("r2") and _plugin_ok(["r2", "-qc", "Lc", "--"], "ghidra"):
-        return "r2"
+        found = "rizin"
+    elif shutil.which("r2") and _plugin_ok(["r2", "-qc", "Lc", "--"], "ghidra"):
+        found = "r2"
+    _decompiler_cache[:] = [found]
+    return found
+
+
+def install_command() -> list[str] | None:
+    """Orden para instalar el decompilador con pkexec, si la distro lo empaqueta."""
+    if shutil.which("pacman") and shutil.which("pkexec"):
+        return ["pkexec", "pacman", "-S", "--needed", "--noconfirm", "rizin", "rz-ghidra"]
     return None
+
+
+def install_decompiler() -> str | None:
+    """Instala rizin + rz-ghidra (pide la contraseña con polkit). Devuelve el decompilador."""
+    cmd = install_command()
+    if cmd is None:
+        raise ToolMissing("Instálalo a mano: " + install_hint("rizin rz-ghidra"))
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=900, check=False,
+                       errors="replace")
+    if r.returncode in (126, 127):
+        raise RuntimeError("Instalación cancelada (no se dio la contraseña).")
+    if r.returncode != 0:
+        raise RuntimeError((r.stderr or r.stdout).strip()[-500:] or "pacman falló.")
+    return decompiler(refresh=True)
+
+
+def list_functions(path: str | Path) -> list[tuple[int, int, str]]:
+    """Analiza el binario entero (como Ghidra al abrirlo) y devuelve (dirección, tamaño,
+    nombre) de cada función, aunque el programa no traiga nombres («stripped»)."""
+    tool = decompiler()
+    if tool is None:
+        raise ToolMissing("Hace falta rizin: " + install_hint("rizin rz-ghidra"))
+    exe = "rizin" if tool == "rizin" else "r2"
+    text = _run([exe, "-q", "-e", "scr.color=0", "-c", "aa; aflj", "--", str(path)],
+                TIMEOUT_DECOMPILE)
+    start = text.find("[")
+    if start < 0:
+        return []
+    try:
+        data = json.loads(text[start:text.rfind("]") + 1])
+    except ValueError:
+        return []
+    out = []
+    for f in data:
+        addr = f.get("offset", f.get("addr"))
+        if addr is None:
+            continue
+        out.append((int(addr), int(f.get("size") or f.get("realsz") or 0), str(f.get("name", ""))))
+    return sorted(out)
 
 
 def _plugin_ok(cmd: list[str], name: str) -> bool:

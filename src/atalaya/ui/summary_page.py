@@ -80,7 +80,8 @@ def analyze(progress) -> Result:
         results[check.key] = res
         for f in res:
             if f.severity >= Severity.LOW:
-                items.append(Item(f.severity, "audit", "Auditoría", f.title, f.detail))
+                where = ("vulns", "Vulnerabilidades") if check.key == "vulns" else ("audit", "Auditoría")
+                items.append(Item(f.severity, *where, f.title, f.detail))
 
     items.sort(key=lambda i: -i.severity)
     return Result(items, results, len(scan.denied), time.monotonic() - t0,

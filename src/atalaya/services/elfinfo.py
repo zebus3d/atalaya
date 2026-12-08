@@ -90,6 +90,15 @@ class ElfInfo:
     entropy: float = 0.0
     upx: bool = False
     go: bool = False
+    # Segmentos cargados en memoria (PT_LOAD): (dirección virtual, posición en el fichero, tamaño)
+    segments: list[tuple[int, int, int]] = field(default_factory=list)
+
+    def file_offset(self, vaddr: int) -> int | None:
+        """Posición en el fichero de una dirección del programa (para parchear)."""
+        for va, off, size in self.segments:
+            if va <= vaddr < va + size:
+                return off + (vaddr - va)
+        return None
 
     @property
     def static(self) -> bool:
@@ -181,9 +190,11 @@ def parse_bytes(data) -> ElfInfo:
         for i in range(min(e_phnum, 4096)):
             vals = r.unpack(ph_fmt, e_phoff + i * e_phentsize)
             if bits == 64:
-                p_type, p_flags, p_offset, _va, _pa, p_filesz = vals[:6]
+                p_type, p_flags, p_offset, p_va, _pa, p_filesz = vals[:6]
             else:
-                p_type, p_offset, _va, _pa, p_filesz, _ms, p_flags = vals[:7]
+                p_type, p_offset, p_va, _pa, p_filesz, _ms, p_flags = vals[:7]
+            if p_type == 1:  # PT_LOAD
+                info.segments.append((p_va, p_offset, p_filesz))
             if p_type == PT_INTERP:
                 r.check(p_offset, min(p_filesz, 4096))
                 info.interpreter = r.cstr(p_offset, min(p_filesz, 4096))

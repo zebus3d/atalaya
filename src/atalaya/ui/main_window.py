@@ -19,6 +19,7 @@ from .network_page import NetworkPage
 from .processes_page import ProcessesPage
 from .settings_dialog import SettingsDialog
 from .summary_page import SummaryPage
+from .vulns_page import VulnsPage
 
 # (clave, texto, ayuda, iconos del tema de iconos del escritorio, del preferido al de reserva)
 NAV = [
@@ -32,7 +33,10 @@ NAV = [
      ("preferences-system-startup", "system-run")),
     ("audit", "Auditoría", "Comprobaciones de la configuración de seguridad.",
      ("view-task", "checkmark", "dialog-ok")),
-    ("file", "Analizar fichero", "Huella, VirusTotal y cadenas de texto de un fichero.",
+    ("vulns", "Vulnerabilidades", "Paquetes instalados con fallos de seguridad publicados (como arch-audit).",
+     ("tools-report-bug", "security-medium", "dialog-warning")),
+    ("file", "Analizar binario",
+     "Huella y VirusTotal, cadenas de texto (strings), ensamblador y pseudocódigo C de un fichero.",
      ("document-preview", "system-search")),
 ]
 
@@ -70,11 +74,12 @@ class MainWindow(QMainWindow):
         self.network_page = NetworkPage(self)
         self.autoruns_page = AutorunsPage(self)
         self.audit_page = AuditPage(self)
+        self.vulns_page = VulnsPage(self)
         self.file_page = FilePage(self)
         self.pages = {
             "summary": self.summary_page, "processes": self.processes_page,
             "network": self.network_page, "autoruns": self.autoruns_page,
-            "audit": self.audit_page, "file": self.file_page,
+            "audit": self.audit_page, "vulns": self.vulns_page, "file": self.file_page,
         }
         self.summary_page.navigate.connect(self.go)
 

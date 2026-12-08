@@ -224,8 +224,7 @@ class ProcessesPage(ListPage):
         menu.addAction("Más detalles", lambda: self._show_details(p))
         menu.addAction("Buscar en internet qué es", lambda: search_web(p.name))
         if exe and not exe.startswith("/memfd:"):
-            menu.addAction("Analizar el ejecutable (VirusTotal / cadenas)",
-                           lambda: self.main.analyze_file(exe))
+            common.add_analyze_action(menu, self.main, exe)
             menu.addAction("Abrir su carpeta", lambda: common.open_folder(exe, self))
         menu.addAction("Copiar la orden completa", lambda: copy_text(p.cmdline or p.name))
         if p.kernel_thread:

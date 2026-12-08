@@ -6,7 +6,7 @@ import datetime as dt
 import os
 from pathlib import Path
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt
+from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt, QUrl
 from PySide6.QtGui import QBrush, QDesktopServices
 from PySide6.QtWidgets import (QCheckBox, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel,
                                QLineEdit, QMessageBox, QPushButton, QSpinBox, QTableView,
@@ -79,10 +79,11 @@ class FilePage(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(22, 18, 22, 18)
         lay.addWidget(common.page_header(
-            "Analizar un fichero",
+            "Analizar un fichero o binario",
             "Arrastra aquí un fichero (o elige uno) para ver su huella digital, consultar en "
-            "VirusTotal si algún antivirus lo conoce como malware y leer el texto que lleva "
-            "dentro. Consultar la huella NO envía el fichero a ningún sitio."))
+            "VirusTotal si algún antivirus lo conoce como malware, leer el texto que lleva "
+            "dentro (strings) y ver su código como ensamblador o pseudocódigo C (al estilo de "
+            "Ghidra). Consultar la huella NO envía el fichero a ningún sitio."))
 
         row = QHBoxLayout()
         self.path_edit = QLineEdit()
@@ -102,7 +103,7 @@ class FilePage(QWidget):
         il = QVBoxLayout(info)
         self.info = common.ReadableBrowser()
         self.info.setOpenLinks(False)
-        self.info.anchorClicked.connect(lambda url: QDesktopServices.openUrl(url))
+        self.info.anchorClicked.connect(self._on_link)
         il.addWidget(self.info, 1)
         vt_row = QHBoxLayout()
         self.vt_lookup = QPushButton("Consultar en VirusTotal (solo la huella)")
@@ -120,9 +121,7 @@ class FilePage(QWidget):
         il.addLayout(vt_row)
         self.tabs.addTab(info, "Resumen y VirusTotal")
         self.caps = CapabilitiesTab()
-        self.tabs.addTab(self.caps, "Qué puede hacer")
         self.code_tab = CodeTab()
-        self.tabs.addTab(self.code_tab, "Código")
 
         # --- Pestaña cadenas
         st = QWidget()
@@ -161,7 +160,10 @@ class FilePage(QWidget):
         self.str_status = QLabel("")
         self.str_status.setObjectName("Muted")
         sl.addWidget(self.str_status)
-        self.tabs.addTab(st, "Cadenas de texto")
+        self.strings_tab = st
+        self.tabs.addTab(st, "Cadenas de texto (strings)")
+        self.tabs.addTab(self.code_tab, "Pseudocódigo y ensamblador")
+        self.tabs.addTab(self.caps, "Qué puede hacer")
 
         # --- Pestaña buscar un hash a mano
         hw = QWidget()
@@ -261,13 +263,35 @@ class FilePage(QWidget):
             html.append("<p>No pertenece a ningún paquete de la distribución.</p>")
         for src, txt in desc:
             html.append(f"<p><b>{e(src)}:</b> {e(txt)}</p>")
+        html.append("<p><b>Ver por dentro:</b> <a href='atalaya:strings'>cadenas de texto "
+                    "(strings)</a> · <a href='atalaya:code'>pseudocódigo y ensamblador</a> · "
+                    "<a href='atalaya:caps'>qué puede hacer</a></p>")
         if st.st_mode & 0o4000:
             html.append(f"<p style='color:{theme.SEVERITY_COLOR[Severity.MEDIUM]}'>● Tiene el permiso SUID: se ejecuta con los "
                         "privilegios de su dueño.</p>")
-        html.append(f"<p style='color:{theme.MUTED}'>Pulsa «Consultar en VirusTotal» para ver si algún "
-                    "antivirus lo conoce.</p>")
+        self._base_html = "".join(html)
+        if virustotal.load_key():
+            # Con clave, se consulta sola: solo sale la huella, nunca el fichero.
+            html.append("<h3>VirusTotal: consultando…</h3>")
+            self.info.setHtml("".join(html))
+            self._auto = True
+            self._lookup()
+            return
+        html.append(
+            f"<h3 style='color:{theme.SEVERITY_COLOR[Severity.LOW]}'>● VirusTotal: sin comprobar</h3>"
+            "<p>Para saber si algún antivirus lo detecta como virus: "
+            f"<a href='https://www.virustotal.com/gui/file/{sha}'>ver el resultado en virustotal.com</a> "
+            "(sin cuenta; solo se envía la huella). Si pones tu clave gratuita en <b>Ajustes</b>, el "
+            "resultado sale aquí solo cada vez que analices un fichero.</p>")
         self.info.setHtml("".join(html))
-        self._base_html = "".join(html[:-1])
+
+    def _on_link(self, url) -> None:
+        target = {"atalaya:strings": self.strings_tab, "atalaya:code": self.code_tab,
+                  "atalaya:caps": self.caps}.get(url.toString())
+        if target is not None:
+            self.tabs.setCurrentWidget(target)
+        else:
+            QDesktopServices.openUrl(url)
 
     def _load_strings(self) -> None:
         if not self.path:
@@ -282,6 +306,8 @@ class FilePage(QWidget):
         self.str_model.set_rows(rows)
         tagged = sum(1 for r in rows if r.tag)
         msg = f"{len(rows)} cadenas, {tagged} interesantes."
+        self.tabs.setTabText(self.tabs.indexOf(self.strings_tab),
+                             f"Cadenas de texto (strings) · {len(rows)}")
         if truncated:
             msg += f" (Solo se han leído los primeros {strings.MAX_BYTES // 1048576} MB.)"
         self.str_status.setText(msg)
@@ -291,54 +317,80 @@ class FilePage(QWidget):
         self.str_proxy.invalidateFilter()
 
     # --- VirusTotal ------------------------------------------------------------------------
-    def _need_key(self) -> bool:
+    def _need_key(self, sha: str = "") -> bool:
+        """True si hay clave. Si no, ofrece ver la huella en la web (sin clave) o ponerla."""
         if virustotal.load_key():
             return True
-        res = QMessageBox.question(
-            self, "Falta la clave de VirusTotal",
-            "Para consultar VirusTotal hace falta una clave gratuita.\n\n"
+        box = QMessageBox(self)
+        box.setWindowTitle("VirusTotal")
+        box.setIcon(QMessageBox.Question)
+        box.setText("Sin clave de VirusTotal, Atalaya puede abrir el informe en tu navegador: "
+                    "solo se envía la huella (SHA-256), igual que con la clave.")
+        box.setInformativeText(
+            "Con una clave gratuita propia el resultado sale aquí mismo:\n"
             "1. Crea una cuenta en virustotal.com\n"
             "2. En tu perfil, copia la «API key»\n"
-            "3. Pégala en Ajustes de Atalaya\n\n¿Abrir los Ajustes ahora?")
-        if res == QMessageBox.Yes:
+            "3. Pégala en Ajustes de Atalaya")
+        web = box.addButton("Abrir en el navegador", QMessageBox.AcceptRole)
+        cfg = box.addButton("Poner mi clave…", QMessageBox.ActionRole)
+        box.addButton(QMessageBox.Cancel)
+        box.setDefaultButton(web)
+        box.exec()
+        if box.clickedButton() is web:
+            QDesktopServices.openUrl(QUrl(f"https://www.virustotal.com/gui/file/{sha}" if sha else
+                                          "https://www.virustotal.com/gui/home/upload"))
+        elif box.clickedButton() is cfg:
             self.main.open_settings()
-        return bool(virustotal.load_key())
+            return bool(virustotal.load_key())
+        return False
 
     def _lookup(self, sha: str | bool = "") -> None:
         sha = sha if isinstance(sha, str) and sha else self.sha256
-        if not sha or not self._need_key():
+        if not sha or not self._need_key(sha):
             return
         self.vt_lookup.setEnabled(False)
         target = self.info if sha == self.sha256 else None
         if target:
-            target.setHtml(getattr(self, "_base_html", "") + "<p>Consultando VirusTotal…</p>")
+            target.setHtml(getattr(self, "_base_html", "") + "<h3>VirusTotal: consultando…</h3>")
         run_task(lambda _p: virustotal.lookup(sha), self._show_report, self._vt_error)
 
     def _vt_error(self, msg: str) -> None:
         self.vt_lookup.setEnabled(bool(self.sha256))
-        QMessageBox.warning(self, "VirusTotal", msg.split(": ", 1)[-1])
+        text = msg.split(": ", 1)[-1]
+        if getattr(self, "_auto", False):
+            self._auto = False
+            self.info.setHtml(getattr(self, "_base_html", "") +
+                              f"<h3 style='color:{theme.SEVERITY_COLOR[Severity.LOW]}'>● VirusTotal: no "
+                              f"se pudo consultar</h3><p>{common.escape(text)} Puedes reintentarlo "
+                              "con el botón de abajo.</p>")
+            return
+        QMessageBox.warning(self, "VirusTotal", text)
 
     def _show_report(self, r: virustotal.Report) -> None:
         self.vt_lookup.setEnabled(bool(self.sha256))
-        self.tabs.setCurrentIndex(0)
+        if getattr(self, "_auto", False) and r.sha256 != self.sha256:
+            return  # resultado automático de un fichero anterior
+        if not getattr(self, "_auto", False):
+            self.tabs.setCurrentIndex(0)
+        self._auto = False
         e = common.escape
         base = getattr(self, "_base_html", "") if r.sha256 == self.sha256 else \
             f"<h3>Huella {e(r.sha256)}</h3>"
         if not r.found:
-            html = (f"<h3 style='color:{theme.SEVERITY_COLOR[Severity.LOW]}'>VirusTotal no conoce "
+            html = (f"<h3 style='color:{theme.SEVERITY_COLOR[Severity.LOW]}'>● VirusTotal no conoce "
                     "este fichero</h3><p>Nadie lo ha subido nunca. No significa que sea malo: los "
                     "ficheros personales o recién compilados casi nunca están. Si sospechas de él, "
                     "puedes subirlo para que lo analicen.</p>")
         else:
             if r.malicious >= 3:
-                sev, verdict = Severity.HIGH, "Varios antivirus lo detectan como malware"
+                sev, verdict = Severity.HIGH, "varios antivirus lo detectan como malware"
             elif r.malicious or r.suspicious:
-                sev, verdict = Severity.MEDIUM, "Algún antivirus lo marca (puede ser un falso positivo)"
+                sev, verdict = Severity.MEDIUM, "algún antivirus lo marca (puede ser un falso positivo)"
             else:
-                sev, verdict = Severity.INFO, "Ningún antivirus lo detecta"
+                sev, verdict = Severity.INFO, "ningún antivirus lo detecta (limpio)"
             color = theme.SEVERITY_COLOR[sev]
             when = dt.datetime.fromtimestamp(r.last_analysis).strftime("%d/%m/%Y") if r.last_analysis else "?"
-            html = (f"<h3 style='color:{color}'>● {verdict}</h3>"
+            html = (f"<h3 style='color:{color}'>● VirusTotal: {verdict}</h3>"
                     f"<p><b>{r.malicious}</b> de {r.total} motores lo marcan como malicioso y "
                     f"<b>{r.suspicious}</b> como sospechoso (último análisis: {when}).</p>")
             if r.label:
@@ -349,7 +401,7 @@ class FilePage(QWidget):
             if r.names:
                 html += "<p><b>Nombres con los que se ha visto:</b> " + e(", ".join(r.names)) + "</p>"
         html += f"<p><a href='{r.url}'>Ver el informe completo en virustotal.com</a></p>"
-        self.info.setHtml(base + html)
+        self.info.setHtml(base + "<hr>" + html)
 
     def _upload(self) -> None:
         if not self.path or not self._need_key():

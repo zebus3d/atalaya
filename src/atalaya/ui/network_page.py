@@ -282,8 +282,7 @@ class NetworkPage(ListPage):
             menu.addAction("Buscar en internet qué es este programa", lambda: search_web(c.process))
         if c.exe and not c.exe.startswith("/memfd:"):
             exe = c.exe.removesuffix(" (deleted)")
-            menu.addAction("Analizar el ejecutable (VirusTotal / cadenas)",
-                           lambda: self.main.analyze_file(exe))
+            common.add_analyze_action(menu, self.main, exe)
         if c.pid:
             menu.addAction("Ir al proceso", lambda: self.main.show_process(c.pid))
 

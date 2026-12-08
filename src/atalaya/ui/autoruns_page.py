@@ -148,8 +148,7 @@ class AutorunsPage(ListPage):
             menu.addAction("Abrir su carpeta", lambda: common.open_folder(e.location, self))
         exe = e.executable
         if exe:
-            menu.addAction("Analizar el ejecutable (VirusTotal / cadenas)",
-                           lambda: self.main.analyze_file(exe))
+            common.add_analyze_action(menu, self.main, exe)
         menu.addAction("Buscar en internet qué es", lambda: search_web(e.name))
         menu.addAction("Copiar lo que ejecuta", lambda: copy_text(e.command))
         scope = control.systemd_scope(e.category)

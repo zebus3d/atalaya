@@ -121,7 +121,9 @@ class AuditPage(QWidget):
             self.detail.setHtml(
                 f"<h3>{common.escape(obj.title)}</h3><p><b style='color:{color}'>● "
                 f"{theme.SEVERITY_TEXT[obj.severity]}</b> — {theme.SEVERITY_HELP[obj.severity]}</p>"
-                f"<p>{common.escape(obj.detail).replace(chr(10), '<br>')}</p>")
+                f"<p>{common.escape(obj.detail).replace(chr(10), '<br>')}</p>"
+                + ("<p><i>Doble clic para ver la lista completa en «Vulnerabilidades».</i></p>"
+                   if obj.check == "vulns" else ""))
         elif isinstance(obj, str):
             check = next(c for c in audit.CHECKS if c.key == obj)
             self.detail.setHtml(f"<h3>{common.escape(check.title)}</h3><p>{common.escape(check.help)}</p>")
@@ -130,6 +132,8 @@ class AuditPage(QWidget):
         obj = self.model.index(index.row(), 0, index.parent()).data(common.DATA_ROLE)
         if isinstance(obj, str):
             self.run([c for c in audit.CHECKS if c.key == obj])
+        elif isinstance(obj, AuditFinding) and obj.check == "vulns":
+            self.main.go("vulns")
 
     def set_results(self, results: dict[str, list[AuditFinding]]) -> None:
         """Lo llama el Resumen para no repetir las comprobaciones que ya hizo."""

@@ -124,6 +124,22 @@ def flags_html(flags: list[Flag]) -> str:
     return "".join(rows)
 
 
+def add_analyze_action(menu, main, exe: str) -> None:
+    """«Analizar este binario…» como primera opción del menú, en negrita y con separador."""
+    from PySide6.QtGui import QAction, QIcon
+    act = QAction(QIcon.fromTheme("system-search"), "Analizar este binario…", menu)
+    act.setToolTip(f"{exe}\nCadenas, pseudocódigo, grafo, parches y VirusTotal.")
+    font = act.font()
+    font.setBold(True)
+    act.setFont(font)
+    act.triggered.connect(lambda: main.analyze_file(exe))
+    first = menu.actions()[0] if menu.actions() else None
+    menu.insertAction(first, act)
+    if first is not None:
+        menu.insertSeparator(first)
+    menu.setToolTipsVisible(True)
+
+
 def escape(text: str) -> str:
     return (text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
             .replace('"', "&quot;"))

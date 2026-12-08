@@ -175,6 +175,73 @@ class TestPorts(unittest.TestCase):
         self.assertEqual(ports.hint(47123), "")
 
 
+
+class PatchBytes(unittest.TestCase):
+    def test_invert_short_and_near(self):
+        from atalaya.services import patch
+        self.assertEqual(patch.invert(bytes.fromhex("7428")), bytes.fromhex("7528"))
+        self.assertEqual(patch.invert(bytes.fromhex("0f8512000000")), bytes.fromhex("0f8412000000"))
+
+    def test_always_keeps_target(self):
+        from atalaya.services import patch
+        self.assertEqual(patch.always(bytes.fromhex("7428")), bytes.fromhex("eb28"))
+        # 0f 84 rel32 (6 bytes) → e9 rel32+1 (5 bytes) + nop: mismo destino
+        self.assertEqual(patch.always(bytes.fromhex("0f8412000000")), bytes.fromhex("e91300000090"))
+
+    def test_never_and_bad_input(self):
+        from atalaya.services import patch
+        self.assertEqual(patch.never(bytes.fromhex("7428")), b"\x90\x90")
+        with self.assertRaises(patch.PatchError):
+            patch.invert(b"\x90")
+        with self.assertRaises(patch.PatchError):
+            patch.parse_hex("9")
+
+    def test_session_never_touches_original(self):
+        from atalaya.services import patch
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(patch, "cache_dir", lambda: Path(d) / "c"):
+            orig = Path(d) / "prog"
+            orig.write_bytes(b"\x00" * 4 + b"\x74\x28" + b"\x00" * 4)
+            s = patch.Session(orig)
+            s.add(0x1004, 4, b"\x74\x28", b"\x75\x28", "invertir")
+            with self.assertRaises(patch.PatchError):
+                s.add(0x1004, 4, b"\x74\x28", b"\x90", "corto")
+            s.save_as(Path(d) / "copia")
+            self.assertEqual((Path(d) / "copia").read_bytes()[4:6], b"\x75\x28")
+            self.assertEqual(orig.read_bytes()[4:6], b"\x74\x28")
+            with self.assertRaises(patch.PatchError):
+                s.save_as(orig)
+            s.add(0x1004, 4, b"\x75\x28", b"\x74\x28", "volver")  # vuelve al original
+            self.assertEqual(s.patches, [])
+
+
+class FlowGraph(unittest.TestCase):
+    SAMPLE = """
+    1000:\t31 c0                \txor    eax,eax
+    1002:\t83 ff 05             \tcmp    edi,0x5
+    1005:\t74 05                \tje     100c <f+0xc>
+    1007:\t83 c0 01             \tadd    eax,0x1
+    100a:\teb f6                \tjmp    1002 <f+0x2>
+    100c:\tc3                   \tret
+    100d:\t90                   \tnop
+"""
+
+    def test_blocks_edges_and_loop(self):
+        from atalaya.services import cfg
+        g = cfg.build(cfg.parse_objdump(self.SAMPLE), 0x1000)
+        self.assertEqual(sorted(g.blocks), [0x1000, 0x1002, 0x1007, 0x100c])
+        kinds = {(e.src, e.dst): e.kind for e in g.edges}
+        self.assertEqual(kinds[(0x1002, 0x100c)], "true")
+        self.assertEqual(kinds[(0x1002, 0x1007)], "false")
+        self.assertEqual(g.loops, 1)
+        self.assertTrue(next(e for e in g.edges if e.src == 0x1007).back)
+        self.assertNotIn(0x100d, g.blocks)   # lo que sigue al ret no es de la función
+
+    def test_layout_without_graphviz(self):
+        from atalaya.services import cfg
+        g = cfg.build(cfg.parse_objdump(self.SAMPLE), 0x1000)
+        cfg._layout_layers(g, {a: (100.0, 40.0) for a in g.blocks})
+        self.assertLess(g.blocks[0x1000].y, g.blocks[0x1002].y)
+
 if __name__ == "__main__":
     unittest.main()
 
