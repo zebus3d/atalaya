@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ipaddress
 import os
+import re
 import socket
 from dataclasses import dataclass, field
 
@@ -44,6 +45,24 @@ class Conn:
     def key(self) -> tuple:
         """Identidad de la conexión, para resaltar las nuevas y las que desaparecen."""
         return (self.proto, self.laddr, self.lport, self.raddr, self.rport, self.pid)
+
+
+# Programas cuya conexión depende del script o de la orden que ejecuten, no de ellos:
+# que vengan de un paquete no dice nada. Una shell inversa típica es bash, python o nc
+# conectando al 443, así que nunca cuentan como «legítimo conocido» (sí si el usuario
+# los marca de confianza).
+SCRIPT_RUNNERS = frozenset({
+    "sh", "bash", "dash", "zsh", "fish", "ksh", "csh", "tcsh", "busybox",
+    "python", "python2", "python3", "perl", "ruby", "node", "nodejs", "deno", "bun",
+    "php", "lua", "tclsh", "java", "pwsh",
+    "nc", "ncat", "netcat", "nc.openbsd", "nc.traditional", "socat", "telnet",
+})
+
+
+def runs_scripts(exe: str) -> bool:
+    name = os.path.basename(exe.removesuffix(" (deleted)"))
+    return (name in SCRIPT_RUNNERS
+            or re.fullmatch(r"(python|ruby|perl|php|lua)[\d.]*", name) is not None)
 
 
 def is_public(addr: str) -> bool:
@@ -113,7 +132,8 @@ def snapshot() -> list[Conn]:
         )
         c.exe = exes.get(pid, "") if pid else ""
         c.flags = assess(c, c.exe)
-        c.verified = trust.packaged_and_clean([c.exe], c.flags)
+        c.verified = (not runs_scripts(c.exe)
+                      and trust.packaged_and_clean([c.exe], c.flags))
         out.append(c)
     return out
 

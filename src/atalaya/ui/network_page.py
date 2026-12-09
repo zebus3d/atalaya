@@ -126,7 +126,6 @@ class NetworkPage(ListPage):
                       "conectada, reloj = conectando, enchufe fuera = cerrándose.\n"
                       "El punto es el riesgo: si hay algo raro. Casi todo sale «OK»; lo que importa\n"
                       "es lo que salga como Revisar, Sospechoso o Peligro."}
-    HIDE_LEGIT_DEFAULT = False
 
     def __init__(self, main):
         super().__init__(main)

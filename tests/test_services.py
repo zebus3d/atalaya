@@ -151,6 +151,13 @@ class Network(unittest.TestCase):
         self.assertTrue(network.is_public("8.8.8.8"))
         self.assertFalse(network.is_public("192.168.1.10"))
 
+    def test_script_runners_never_known_legit(self):
+        for exe in ("/usr/bin/bash", "/usr/bin/python3.13", "/usr/bin/nc", "/usr/bin/perl5.40",
+                    "/usr/bin/socat (deleted)"):
+            self.assertTrue(network.runs_scripts(exe), exe)
+        for exe in ("/usr/lib/firefox/firefox", "/usr/bin/curl", "/usr/lib/systemd/systemd-resolved", ""):
+            self.assertFalse(network.runs_scripts(exe), exe)
+
     def test_parse_ports(self):
         from atalaya.ui.network_page import parse_ports
         self.assertEqual(parse_ports("22, 80"), {22, 80})
